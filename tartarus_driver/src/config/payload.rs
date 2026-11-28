@@ -40,6 +40,10 @@ pub struct ConfigPayload {
     pub lighting_reactive_speed: u8,     // 1-4, relevant for reactive
     pub layer_indicator_enabled: bool,
     pub layer_indicator_color: String, // "red" | "green" | "blue"
+    // Fork addition: [mouse] repeat_rate (clicks/sec). Defaulted on
+    // deserialize so a request without it still parses.
+    #[serde(default = "default_mouse_repeat_rate")]
+    pub mouse_repeat_rate: u8,
     pub language: String,              // "en" | "ja" — configui's own display language
 }
 
@@ -66,6 +70,10 @@ fn lighting_to_payload_fields(lighting: &Option<LightingConfig>) -> (String, Str
         }
         Effect::Reactive { speed, color } => ("reactive".to_string(), crate::lighting::color_to_hex(color), brightness, PLACEHOLDER_DIRECTION.to_string(), *speed),
     }
+}
+
+fn default_mouse_repeat_rate() -> u8 {
+    crate::mouse::DEFAULT_REPEAT_RATE
 }
 
 impl ConfigPayload {
@@ -102,6 +110,7 @@ impl ConfigPayload {
                 .as_ref()
                 .map(|l| l.color.name().to_string())
                 .unwrap_or_else(|| "green".to_string()),
+            mouse_repeat_rate: cfg.mouse.repeat_rate,
             language: cfg.configui.language.clone(),
         }
     }
@@ -203,6 +212,14 @@ impl ConfigPayload {
                 self.layer_indicator_color
             ));
         }
+        if !(crate::mouse::MIN_REPEAT_RATE..=crate::mouse::MAX_REPEAT_RATE).contains(&self.mouse_repeat_rate) {
+            return Err(format!(
+                "mouse.repeat_rate: {} は{}〜{}である必要があります",
+                self.mouse_repeat_rate,
+                crate::mouse::MIN_REPEAT_RATE,
+                crate::mouse::MAX_REPEAT_RATE
+            ));
+        }
         if self.language != "en" && self.language != "ja" {
             return Err(format!(
                 "configui.language: \"{}\" は \"en\" または \"ja\" である必要があります",
@@ -272,6 +289,7 @@ impl ConfigPayload {
             self.layer_indicator_enabled, self.layer_indicator_color
         )
         .unwrap();
+        write!(s, "\n[mouse]\nrepeat_rate = {}\n", self.mouse_repeat_rate).unwrap();
         write!(s, "\n[configui]\nlanguage = \"{}\"\n", self.language).unwrap();
         s
     }
@@ -487,5 +505,30 @@ mod tests {
 
         payload.language = "ja".to_string();
         assert!(payload.validate().is_ok());
+    }
+
+    #[test]
+    fn mouse_repeat_rate_round_trips_and_is_range_checked() {
+        let cfg = DriverConfig::defaults();
+        let mut payload = ConfigPayload::from_driver_config(&cfg);
+        assert_eq!(payload.mouse_repeat_rate, 20);
+        assert!(payload.to_toml_string().contains("[mouse]\nrepeat_rate = 20\n"));
+        payload.mouse_repeat_rate = 0;
+        assert!(payload.validate().is_err());
+        payload.mouse_repeat_rate = 51;
+        assert!(payload.validate().is_err());
+        payload.mouse_repeat_rate = 50;
+        assert!(payload.validate().is_ok());
+    }
+
+    #[test]
+    fn mouse_key_names_are_accepted_for_analog_keys() {
+        let cfg = DriverConfig::defaults();
+        let mut payload = ConfigPayload::from_driver_config(&cfg);
+        payload.keys_default[0] = "MOUSE_LEFT_REPEAT".to_string();
+        payload.keys_default[1] = "MOUSE_RIGHT_REPEAT".to_string();
+        payload.keys_default[2] = "MOUSE_LEFT".to_string();
+        assert!(payload.validate().is_ok());
+        assert!(payload.to_toml_string().contains("key01 = \"MOUSE_LEFT_REPEAT\""));
     }
 }

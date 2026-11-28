@@ -54,6 +54,16 @@ const MEDIA_KEY_TABLE: &[(&str, VIRTUAL_KEY)] = &[
     ("VOLUME_UP", VK_VOLUME_UP),
 ];
 
+// Fork addition: mouse-button outputs (see mouse.rs), offered as their own
+// "Mouse" category in configui. *_REPEAT = auto-repeat clicks while an analog
+// key is held, at [mouse] repeat_rate clicks/sec.
+const MOUSE_TABLE: &[(&str, VIRTUAL_KEY)] = &[
+    ("MOUSE_LEFT", crate::mouse::VK_MOUSE_LEFT),
+    ("MOUSE_RIGHT", crate::mouse::VK_MOUSE_RIGHT),
+    ("MOUSE_LEFT_REPEAT", crate::mouse::VK_MOUSE_LEFT_REPEAT),
+    ("MOUSE_RIGHT_REPEAT", crate::mouse::VK_MOUSE_RIGHT_REPEAT),
+];
+
 const NUM_F_KEYS: u16 = 24;
 
 /// Parses a human-readable key name (case-insensitive) into a VIRTUAL_KEY.
@@ -79,6 +89,7 @@ pub fn vk_from_name(name: &str) -> Option<VIRTUAL_KEY> {
     KEY_TABLE
         .iter()
         .chain(MEDIA_KEY_TABLE)
+        .chain(MOUSE_TABLE)
         .find(|(n, _)| *n == upper)
         .map(|(_, vk)| *vk)
 }
@@ -100,6 +111,7 @@ pub fn vk_to_name(vk: VIRTUAL_KEY) -> String {
     KEY_TABLE
         .iter()
         .chain(MEDIA_KEY_TABLE)
+        .chain(MOUSE_TABLE)
         .find(|(_, k)| k.0 == code)
         .map(|(n, _)| n.to_string())
         .unwrap_or_else(|| format!("0x{code:02X}"))
@@ -116,11 +128,15 @@ pub fn all_key_names() -> Vec<String> {
     names
 }
 
-/// (basic names, media names) — the same vocabulary as all_key_names(), just
-/// split into the two categories configui.html's key picker offers. Used by
+/// (basic, media, mouse) names — the same vocabulary as all_key_names(),
+/// split into the categories configui.html's key picker offers. Used by
 /// configui.rs's GET /api/key-options.
-pub fn key_names_grouped() -> (Vec<String>, Vec<String>) {
-    (all_key_names(), MEDIA_KEY_TABLE.iter().map(|(n, _)| n.to_string()).collect())
+pub fn key_names_grouped() -> (Vec<String>, Vec<String>, Vec<String>) {
+    (
+        all_key_names(),
+        MEDIA_KEY_TABLE.iter().map(|(n, _)| n.to_string()).collect(),
+        MOUSE_TABLE.iter().map(|(n, _)| n.to_string()).collect(),
+    )
 }
 
 #[cfg(test)]
@@ -167,8 +183,17 @@ mod tests {
     }
 
     #[test]
+    fn mouse_names_round_trip() {
+        for (name, _) in MOUSE_TABLE {
+            let vk = vk_from_name(name).unwrap();
+            assert_eq!(vk_to_name(vk), *name);
+        }
+    }
+
+    #[test]
     fn key_names_grouped_matches_all_key_names_plus_media() {
-        let (basic, media) = key_names_grouped();
+        let (basic, media, mouse) = key_names_grouped();
+        assert_eq!(mouse.len(), MOUSE_TABLE.len());
         assert_eq!(basic, all_key_names());
         assert_eq!(media.len(), MEDIA_KEY_TABLE.len());
         for (name, _) in MEDIA_KEY_TABLE {

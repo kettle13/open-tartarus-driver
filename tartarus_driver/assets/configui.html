@@ -227,6 +227,17 @@
   </div>
 
   <div class="panel">
+    <h2 data-i18n="panelMouse">Mouse Click</h2>
+    <div class="grid4">
+      <div class="field">
+        <label data-i18n="labelMouseRepeatRate">Auto-repeat rate (clicks/sec, 1-50)</label>
+        <input type="number" id="mouse-repeat-rate" min="1" max="50">
+      </div>
+    </div>
+    <p class="hint" data-i18n-html="hintMouseHtml"></p>
+  </div>
+
+  <div class="panel">
     <h2 data-i18n="panelSensitivity">Sensitivity (Actuation Point)</h2>
     <div class="grid4">
       <div class="field">
@@ -356,6 +367,10 @@ const I18N = {
     thLayer2: "Layer2",
     catBasic: "Basic",
     catMedia: "Media Control",
+    catMouse: "Mouse",
+    panelMouse: "Mouse Click",
+    labelMouseRepeatRate: "Auto-repeat rate (clicks/sec, 1-50)",
+    hintMouseHtml: 'Pick the <b>Mouse</b> category in a key picker to assign a mouse button. <code>MOUSE_LEFT</code> / <code>MOUSE_RIGHT</code> hold the button for as long as the key is held. <code>MOUSE_LEFT_REPEAT</code> / <code>MOUSE_RIGHT_REPEAT</code> click repeatedly at the rate above while an analog key is held (on the D-pad / wheel / middle-click they act like the plain versions). Sent via <code>SendInput</code>, the same as keys — no extra driver needed.',
     panelHypershift: "Hyper Shift",
     labelHypershiftMode: "Mode",
     optModeLayerSwitch: "Layout Switch",
@@ -428,6 +443,10 @@ const I18N = {
     thLayer2: "Layer2",
     catBasic: "基本",
     catMedia: "メディア操作",
+    catMouse: "マウス",
+    panelMouse: "マウスクリック",
+    labelMouseRepeatRate: "連打速度 (回/秒、1〜50)",
+    hintMouseHtml: 'キー選択で「<b>マウス</b>」カテゴリを選ぶとマウスボタンを割り当てられる。<code>MOUSE_LEFT</code> / <code>MOUSE_RIGHT</code> はキーを押している間ボタンを押しっぱなしにする。<code>MOUSE_LEFT_REPEAT</code> / <code>MOUSE_RIGHT_REPEAT</code> はアナログキーを押している間、上の速度で連打する(十字キー/ホイール/中クリックに割り当てた場合は連打せず、押しっぱなし版と同じ動作)。キーと同じ <code>SendInput</code> で送るため、追加のドライバは不要。',
     panelHypershift: "ハイパーシフト",
     labelHypershiftMode: "モード",
     optModeLayerSwitch: "レイアウト切替",
@@ -493,7 +512,7 @@ const I18N = {
 };
 
 let currentLang = 'en';
-let KEY_CATEGORIES = { basic: [], media: [] };
+let KEY_CATEGORIES = { basic: [], media: [], mouse: [] };
 
 function applyLanguage(lang) {
   if (!I18N[lang]) lang = 'en';
@@ -527,7 +546,9 @@ async function setLanguage(lang) {
 // unrecognized value, same defensive-fallback spirit as the "unknown key"
 // option below.
 function categoryOf(value) {
-  return KEY_CATEGORIES.media.includes(value) ? 'media' : 'basic';
+  if (KEY_CATEGORIES.media.includes(value)) return 'media';
+  if ((KEY_CATEGORIES.mouse || []).includes(value)) return 'mouse';
+  return 'basic';
 }
 
 // Fills a key-value <select> from one category's list, pre-selecting
@@ -576,7 +597,11 @@ function makeKeyPicker(idPrefix, currentValue) {
   catMedia.value = 'media';
   catMedia.dataset.i18n = 'catMedia';
   catMedia.textContent = I18N[currentLang].catMedia;
-  catSelect.append(catBasic, catMedia);
+  const catMouse = document.createElement('option');
+  catMouse.value = 'mouse';
+  catMouse.dataset.i18n = 'catMouse';
+  catMouse.textContent = I18N[currentLang].catMouse;
+  catSelect.append(catBasic, catMedia, catMouse);
   catSelect.value = categoryOf(currentValue);
 
   const valSelect = document.createElement('select');
@@ -647,6 +672,7 @@ async function init() {
   fillSlot('slot-wheel-down', 'wheel-down', config.wheel_down);
   fillSlot('slot-middle-click', 'middle-click', config.middle_click);
 
+  document.getElementById('mouse-repeat-rate').value = config.mouse_repeat_rate;
   document.getElementById('t-on').value = config.t_on;
   document.getElementById('t-off').value = config.t_off;
   buildPerKeyActuationTable(config);
@@ -885,6 +911,7 @@ async function save() {
     lighting_reactive_speed: Number(document.getElementById('lighting-speed').value),
     layer_indicator_enabled: document.getElementById('layer-indicator-enabled').checked,
     layer_indicator_color: document.getElementById('layer-indicator-color').value,
+    mouse_repeat_rate: Number(document.getElementById('mouse-repeat-rate').value),
     language: currentLang,
   };
 

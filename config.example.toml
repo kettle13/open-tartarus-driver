@@ -13,7 +13,11 @@
 # "LSHIFT", "RSHIFT", "LCTRL", "RCTRL", "LALT", "RALT", "HOME", "END",
 # "PAGEUP", "PAGEDOWN", "INSERT", "DELETE", and these media/volume keys (new
 # in v1.0.5): "MEDIA_PLAY_PAUSE", "MEDIA_STOP", "MEDIA_NEXT", "MEDIA_PREV",
-# "VOLUME_MUTE", "VOLUME_DOWN", "VOLUME_UP". An unrecognized name (typo,
+# "VOLUME_MUTE", "VOLUME_DOWN", "VOLUME_UP". Fork addition: mouse buttons
+# "MOUSE_LEFT", "MOUSE_RIGHT" (held while the key is held) and
+# "MOUSE_LEFT_REPEAT", "MOUSE_RIGHT_REPEAT" (auto-repeat clicks while an
+# analog key is held, at [mouse] repeat_rate; elsewhere they act like the
+# plain versions). An unrecognized name (typo,
 # wrong case handled automatically but an unknown word is not) falls back to
 # the built-in default for that one entry and prints a warning to
 # logs/run.log — it never crashes the driver or breaks other entries.
@@ -152,3 +156,9 @@ color = "FFFFFF"
 brightness = 255
 wave_direction = "left"
 reactive_speed = 2
+
+# Fork addition: auto-repeat rate (clicks/sec, 1-50) for MOUSE_LEFT_REPEAT /
+# MOUSE_RIGHT_REPEAT. Each click is held down for half the period (25 ms at
+# the default 20/s). An out-of-range value keeps the default.
+[mouse]
+repeat_rate = 20

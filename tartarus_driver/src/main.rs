@@ -10,6 +10,7 @@ mod dpad;
 mod emulate;
 mod hypershift;
 mod lighting;
+mod mouse;
 mod tray;
 mod vkname;
 use windows::Win32::Foundation::BOOL;
@@ -346,6 +347,16 @@ fn explicit_scan_code(vk: VIRTUAL_KEY) -> Option<(u16, bool)> {
 }
 
 fn send_key(vk: VIRTUAL_KEY, key_up: bool) {
+    // Fork addition: mouse-button assignments (see mouse.rs). A *_REPEAT
+    // value reaching here (i.e. outside the analog-key path, which handles
+    // repeat itself) acts as a plain held click.
+    match mouse::classify(vk) {
+        mouse::Output::Mouse(b) | mouse::Output::MouseRepeat(b) => {
+            mouse::send_button(b, key_up);
+            return;
+        }
+        mouse::Output::Key(_) => {}
+    }
     let key_up_flag = if key_up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
     let ki = match explicit_scan_code(vk) {
         // Scan-code-based send: wVk is ignored by SendInput once
@@ -397,13 +408,33 @@ fn send_key(vk: VIRTUAL_KEY, key_up: bool) {
 // layer's key back-to-back instead of a clean switch. Shared by the real
 // driver loop and `emulate` mode (see emulate.rs) so both exercise this edge
 // exactly the same way.
+// Fork addition: presses analog key index `i`'s assigned output.
+// Auto-repeat clicks start their timer here instead of sending a single
+// press (see mouse.rs).
+pub(crate) fn press_slot(i: usize, vk: VIRTUAL_KEY) {
+    match mouse::classify(vk) {
+        mouse::Output::MouseRepeat(b) => mouse::repeat_start(i, b, cfg().mouse.repeat_rate),
+        _ => send_key(vk, false),
+    }
+}
+
+// Fork addition: releases analog key index `i`'s output. Every release path
+// (normal, forced by a layer change/reload, shutdown) goes through here so
+// an auto-repeat can never be left running.
+pub(crate) fn release_slot(i: usize, vk: VIRTUAL_KEY) {
+    match mouse::classify(vk) {
+        mouse::Output::MouseRepeat(_) => mouse::repeat_stop(i),
+        _ => send_key(vk, true),
+    }
+}
+
 pub(crate) fn force_keyup_on_layer_change(
     pressed_vk: &mut [Option<VIRTUAL_KEY>; NUM_KEYS],
     start: Instant,
 ) {
     for (i, slot) in pressed_vk.iter_mut().enumerate() {
         if let Some(vk) = slot.take() {
-            send_key(vk, true);
+            release_slot(i, vk);
             println!(
                 "[t={:>8.3}s] key{:02} UP   (forced: Hyper Shift layer changed)",
                 start.elapsed().as_secs_f64(),
@@ -440,7 +471,7 @@ pub(crate) fn process_key_depths(
         if pressed_vk[i].is_none() && depth > t_on {
             let vk = cfg().analog.layers[layer][i];
             pressed_vk[i] = Some(vk);
-            send_key(vk, false);
+            press_slot(i, vk);
             println!(
                 "[t={:>8.3}s] key{:02} DOWN (depth={:#04x}, layer={})",
                 start.elapsed().as_secs_f64(),
@@ -451,7 +482,7 @@ pub(crate) fn process_key_depths(
         } else if depth < t_off
             && let Some(vk) = pressed_vk[i].take()
         {
-            send_key(vk, true);
+            release_slot(i, vk);
             println!(
                 "[t={:>8.3}s] key{:02} UP   (depth={:#04x})",
                 start.elapsed().as_secs_f64(),
@@ -795,16 +826,21 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
                 process_key_depths(&depths, layer, &mut pressed_vk, start);
             }
         }
+        // Fork addition: advance any running auto-repeat clicks. Done every
+        // iteration, not only when a HID report arrives, since the device
+        // isn't guaranteed to keep reporting while a key is held still.
+        mouse::repeat_tick();
         std::thread::sleep(Duration::from_micros(500));
     }
 
     // Safety: force-release any key still held when the loop ends so we
     // never leave a stuck key pressed on the OS.
-    for slot in pressed_vk.iter_mut() {
+    for (i, slot) in pressed_vk.iter_mut().enumerate() {
         if let Some(vk) = slot.take() {
-            send_key(vk, true);
+            release_slot(i, vk);
         }
     }
+    mouse::repeat_stop_all();
     dpad::release_held_dpad_test_keys();
 
     println!("Done.");

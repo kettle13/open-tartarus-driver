@@ -166,10 +166,24 @@ pub struct DriverConfig {
     // analog loop turns cfg.color's indicator LED on while Hypershift/Layer1
     // is active and off otherwise (see run_driver in main.rs).
     pub layer_indicator: Option<LayerIndicatorConfig>,
+    pub mouse: MouseConfig,
     // `configui`'s own display language ("en" | "ja"), not read by the driver
     // itself at all — persisted here purely so the browser page remembers
     // the user's choice across restarts instead of resetting every time.
     pub configui: ConfiguiSettings,
+}
+
+// Fork addition: [mouse] section. repeat_rate = clicks/sec for the
+// MOUSE_LEFT_REPEAT / MOUSE_RIGHT_REPEAT assignments (see mouse.rs), always
+// within mouse::MIN_REPEAT_RATE..=MAX_REPEAT_RATE.
+pub struct MouseConfig {
+    pub repeat_rate: u8,
+}
+
+impl Default for MouseConfig {
+    fn default() -> Self {
+        MouseConfig { repeat_rate: crate::mouse::DEFAULT_REPEAT_RATE }
+    }
 }
 
 pub struct ConfiguiSettings {
@@ -210,6 +224,7 @@ impl DriverConfig {
             },
             lighting: None,
             layer_indicator: None,
+            mouse: MouseConfig::default(),
             configui: ConfiguiSettings::default(),
         }
     }

@@ -142,6 +142,17 @@ pub fn run_emulator() {
     let mut depths = [0u8; NUM_KEYS];
     let mut pressed_vk: [Option<VIRTUAL_KEY>; NUM_KEYS] = [None; NUM_KEYS];
 
+    // Fork addition: the real driver loop ticks auto-repeat clicks every
+    // iteration, but this loop blocks on stdin, so tick from a helper thread
+    // instead — lets "N down" / "N up" exercise MOUSE_*_REPEAT without
+    // hardware.
+    std::thread::spawn(|| {
+        loop {
+            crate::mouse::repeat_tick();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    });
+
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let line = match line {
@@ -156,11 +167,12 @@ pub fn run_emulator() {
         }
     }
 
-    for slot in pressed_vk.iter_mut() {
+    for (i, slot) in pressed_vk.iter_mut().enumerate() {
         if let Some(vk) = slot.take() {
-            crate::send_key(vk, true);
+            crate::release_slot(i, vk);
         }
     }
+    crate::mouse::repeat_stop_all();
     println!("[emulate] Done.");
 }
 

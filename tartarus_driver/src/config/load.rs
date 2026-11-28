@@ -4,7 +4,7 @@
 // module doc comment in config/mod.rs for how this differs from payload.rs's
 // stricter, interactive-save semantics.
 
-use super::{build_effect, Actuation, ConfiguiSettings, DriverConfig, HypershiftConfig, HypershiftMode, SwitchStyle};
+use super::{build_effect, Actuation, ConfiguiSettings, MouseConfig, DriverConfig, HypershiftConfig, HypershiftMode, SwitchStyle};
 use crate::lighting::{LayerIndicatorConfig, LightingConfig, ProfileLedColor};
 use crate::vkname::vk_from_name;
 use crate::{eprintln, println, NUM_KEYS};
@@ -75,6 +75,11 @@ struct RawLayerIndicator {
 }
 
 #[derive(Deserialize, Default)]
+struct RawMouse {
+    repeat_rate: Option<u8>,
+}
+
+#[derive(Deserialize, Default)]
 struct RawConfigui {
     language: Option<String>,
 }
@@ -89,6 +94,7 @@ struct RawConfig {
     actuation: Option<RawActuation>,
     lighting: Option<RawLighting>,
     layer_indicator: Option<RawLayerIndicator>,
+    mouse: Option<RawMouse>,
     configui: Option<RawConfigui>,
 }
 
@@ -259,6 +265,23 @@ fn apply_layer_indicator(target: &mut Option<LayerIndicatorConfig>, provided: &O
     }
 }
 
+// Fork addition: applies [mouse], if present. An out-of-range rate keeps the
+// default with a warning, same fail-open-per-field rule as everything else.
+fn apply_mouse(target: &mut MouseConfig, provided: &Option<RawMouse>) {
+    let Some(raw) = provided else { return };
+    let Some(rate) = raw.repeat_rate else { return };
+    if (crate::mouse::MIN_REPEAT_RATE..=crate::mouse::MAX_REPEAT_RATE).contains(&rate) {
+        target.repeat_rate = rate;
+    } else {
+        eprintln!(
+            "WARNING: config.toml [mouse] repeat_rate = {rate} is outside {}-{}; keeping the default ({}).",
+            crate::mouse::MIN_REPEAT_RATE,
+            crate::mouse::MAX_REPEAT_RATE,
+            crate::mouse::DEFAULT_REPEAT_RATE
+        );
+    }
+}
+
 // Applies [configui], if present. Purely a UI preference (never read by the
 // driver's own analog loop), so an invalid value just falls back to the
 // default ("en") with a warning rather than affecting anything functional.
@@ -361,6 +384,7 @@ fn try_reload_from(path: &std::path::Path) -> Option<DriverConfig> {
     apply_actuation(&mut cfg.actuation, &raw.actuation);
     apply_lighting(&mut cfg.lighting, &raw.lighting);
     apply_layer_indicator(&mut cfg.layer_indicator, &raw.layer_indicator);
+    apply_mouse(&mut cfg.mouse, &raw.mouse);
     apply_configui(&mut cfg.configui, &raw.configui);
 
     println!("Loaded config.toml from {}.", path.display());
@@ -519,5 +543,17 @@ mod tests {
         let good = Some(RawConfigui { language: Some("ja".to_string()) });
         apply_configui(&mut settings, &good);
         assert_eq!(settings.language, "ja");
+    }
+
+    #[test]
+    fn apply_mouse_rejects_out_of_range_rate_and_applies_a_good_one() {
+        let mut m = MouseConfig::default();
+        assert_eq!(m.repeat_rate, 20);
+        apply_mouse(&mut m, &Some(RawMouse { repeat_rate: Some(0) }));
+        assert_eq!(m.repeat_rate, 20);
+        apply_mouse(&mut m, &Some(RawMouse { repeat_rate: Some(51) }));
+        assert_eq!(m.repeat_rate, 20);
+        apply_mouse(&mut m, &Some(RawMouse { repeat_rate: Some(12) }));
+        assert_eq!(m.repeat_rate, 12);
     }
 }

@@ -11,6 +11,7 @@ mod emulate;
 mod hypershift;
 mod lighting;
 mod mouse;
+mod probe;
 mod tray;
 mod vkname;
 use windows::Win32::Foundation::BOOL;
@@ -599,6 +600,12 @@ fn main() {
         }
         Some("emulate") => {
             emulate::run_emulator();
+            return;
+        }
+        // Fork addition: read-only diagnostic (see probe.rs).
+        Some("probe") => {
+            let secs = env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(60);
+            probe::run_probe(secs);
             return;
         }
         _ => {}

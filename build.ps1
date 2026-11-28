@@ -48,7 +48,8 @@ if (-not (Test-Path $cfg)) {
     $text = Get-Content (Join-Path $PSScriptRoot 'config.example.toml') -Raw -Encoding UTF8
     $text = $text -replace '(?m)^key01 = "1"$', 'key01 = "MOUSE_LEFT_REPEAT"'
     $text = $text -replace '(?m)^key02 = "2"$', 'key02 = "MOUSE_RIGHT_REPEAT"'
+    $text = $text -replace '(?m)^mode = "layer_switch"$', 'mode = "disabled"'
     [System.IO.File]::WriteAllText($cfg, $text, (New-Object System.Text.UTF8Encoding $false))
-    Write-Host "Created $cfg (key01 = left auto-repeat, key02 = right auto-repeat)"
+    Write-Host "Created $cfg (key01/key02 = left/right auto-repeat, Hyper Shift button disabled)"
 }
 Write-Host "Ready: $bin"

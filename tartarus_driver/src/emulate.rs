@@ -303,6 +303,17 @@ mod tests {
         crate::hypershift::on_trigger_edge_with(false, &modifier);
         assert_eq!(crate::hypershift::CURRENT_LAYER.load(Ordering::SeqCst), 0);
 
+        // Fork addition: disabled mode never switches layers and sends
+        // nothing (the modifier_key value here would be sent if it did).
+        let disabled = crate::config::HypershiftConfig {
+            mode: crate::config::HypershiftMode::Disabled,
+            ..modifier
+        };
+        crate::hypershift::on_trigger_edge_with(true, &disabled);
+        assert_eq!(crate::hypershift::CURRENT_LAYER.load(Ordering::SeqCst), 0);
+        crate::hypershift::on_trigger_edge_with(false, &disabled);
+        assert_eq!(crate::hypershift::CURRENT_LAYER.load(Ordering::SeqCst), 0);
+
         // Leave CURRENT_LAYER at a known value (0) for any test run after
         // this one in the same process.
         crate::hypershift::CURRENT_LAYER.store(0, Ordering::SeqCst);

@@ -62,6 +62,9 @@ pub fn on_trigger_edge(pressed: bool) {
 // must only ever be exercised by one test function crate-wide).
 pub(crate) fn on_trigger_edge_with(pressed: bool, hs: &crate::config::HypershiftConfig) {
     match hs.mode {
+        HypershiftMode::Disabled => {
+            CURRENT_LAYER.store(0, Ordering::SeqCst);
+        }
         HypershiftMode::ModifierKey => {
             // Pure passthrough: no layer change, ever. For the default
             // modifier_key (LALT), this is byte-for-byte what already
@@ -114,7 +117,11 @@ unsafe extern "system" fn hypershift_hook_proc(
     if code == HC_ACTION as i32 {
         let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let vk = event.vkCode as u16;
-        if vk == VK_MENU.0 || vk == VK_LMENU.0 || vk == VK_RMENU.0 {
+        if (vk == VK_MENU.0 || vk == VK_LMENU.0 || vk == VK_RMENU.0)
+            // Fork addition: [hypershift] mode = "disabled" -> leave Alt alone
+            // (checked per event, so a config hot-reload takes effect at once).
+            && crate::cfg().hypershift.mode != HypershiftMode::Disabled
+        {
             match wparam.0 as u32 {
                 WM_KEYDOWN | WM_SYSKEYDOWN => on_trigger_edge(true),
                 WM_KEYUP | WM_SYSKEYUP => on_trigger_edge(false),
@@ -139,10 +146,18 @@ pub fn spawn_hypershift_hook_thread() {
             .map(|module| HINSTANCE(module.0))
             .unwrap_or_default();
         match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hypershift_hook_proc), hinstance, 0) {
-            Ok(_hook) => println!(
-                "Hypershift hook installed: Alt (Hyper Response button) is now blocked from other \
-                 apps and routed through on_trigger_edge (see config.toml's [hypershift])."
-            ),
+            Ok(_hook) => {
+                println!(
+                    "Hypershift hook installed: Alt (Hyper Response button) is now blocked from other \
+                     apps and routed through on_trigger_edge (see config.toml's [hypershift])."
+                );
+                if crate::cfg().hypershift.mode == HypershiftMode::Disabled {
+                    println!(
+                        "[hypershift] mode = \"disabled\": the hook lets every Alt through untouched \
+                         (button does nothing special, keyboard Alt works normally)."
+                    );
+                }
+            }
             Err(e) => {
                 eprintln!("WARNING: failed to install WH_KEYBOARD_LL hook: {e} (Hypershift disabled)");
                 return;

@@ -14,7 +14,7 @@ pub struct ConfigPayload {
     pub keys_default: Vec<String>, // exactly NUM_KEYS entries, key01..key20 in order
     pub keys_layer1: Vec<String>,  // exactly NUM_KEYS entries, key01..key20 in order
     pub keys_layer2: Vec<String>,  // exactly NUM_KEYS entries, key01..key20 in order
-    pub hypershift_mode: String,          // "layer_switch" | "modifier_key"
+    pub hypershift_mode: String,          // "layer_switch" | "modifier_key" | "disabled"
     pub hypershift_switch_style: String,  // "momentary" | "toggle"
     pub hypershift_layer_count: u8,       // 2 | 3
     pub hypershift_modifier_key: String,
@@ -147,9 +147,9 @@ impl ConfigPayload {
         for (i, name) in self.keys_layer2.iter().enumerate() {
             check(format!("keys.layer2.key{:02}", i + 1), name)?;
         }
-        if self.hypershift_mode != "layer_switch" && self.hypershift_mode != "modifier_key" {
+        if !matches!(self.hypershift_mode.as_str(), "layer_switch" | "modifier_key" | "disabled") {
             return Err(format!(
-                "hypershift.mode: \"{}\" は \"layer_switch\" または \"modifier_key\" である必要があります",
+                "hypershift.mode: \"{}\" は \"layer_switch\"・\"modifier_key\"・\"disabled\" のいずれかである必要があります",
                 self.hypershift_mode
             ));
         }
@@ -321,6 +321,8 @@ mod tests {
 
         payload.hypershift_mode = "bogus".to_string();
         assert!(payload.validate().is_err());
+        payload.hypershift_mode = "disabled".to_string();
+        assert!(payload.validate().is_ok());
         payload.hypershift_mode = "modifier_key".to_string();
         assert!(payload.validate().is_ok());
 

@@ -103,7 +103,9 @@ key20 = "INSERT"
 #   mode: "layer_switch" (default) - the button drives [keys.layer1]/
 #     [keys.layer2] above; "modifier_key" - layer switching is disabled
 #     entirely and the button just sends modifier_key on press/release, like
-#     any other key.
+#     any other key. Fork addition: "disabled" - the button does nothing
+#     (no layer switch, no key). Without Interception its Alt is passed
+#     through untouched and a real keyboard's Alt is no longer blocked.
 #   switch_style: only used when mode = "layer_switch". "momentary" (default,
 #     original v1.0.0-v1.0.4 behavior) - held selects Layer1, released
 #     returns to Default (always exactly 2 layers, layer_count is ignored).

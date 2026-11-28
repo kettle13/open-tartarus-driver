@@ -187,6 +187,7 @@
         <select id="hypershift-mode">
           <option value="layer_switch" data-i18n="optModeLayerSwitch">Layout Switch</option>
           <option value="modifier_key" data-i18n="optModeModifierKey">Modifier Key</option>
+          <option value="disabled" data-i18n="optModeDisabled">Disabled</option>
         </select>
       </div>
       <div class="field" id="hypershift-switch-style-field">
@@ -375,12 +376,13 @@ const I18N = {
     labelHypershiftMode: "Mode",
     optModeLayerSwitch: "Layout Switch",
     optModeModifierKey: "Modifier Key",
+    optModeDisabled: "Disabled (button does nothing)",
     labelHypershiftSwitchStyle: "Switch Style",
     optStyleMomentary: "Momentary (hold)",
     optStyleToggle: "Toggle (press to cycle)",
     labelHypershiftLayerCount: "Layers",
     labelHypershiftModifierKey: "Modifier Key",
-    hintHypershiftHtml: 'Controls what the physical "Hyper Response" thumb button does. <b>Layout Switch</b> uses it to switch which of the Analog Keys table\'s columns below is active: <b>Momentary</b> (default) behaves as before — held selects Layer1, released returns to Default. <b>Toggle</b> instead advances one layer every press (Default → Layer1 → Layer2 → Default… for 3 layers, or Default ↔ Layer1 for 2), and ignores release. <b>Modifier Key</b> disables layer switching entirely and just sends the chosen key (default Alt) on press/release, like any other key. Layer columns that aren\'t currently reachable are shown hatched below. The "Layer Indicator" panel further down reflects the active layer only in Layout Switch mode.',
+    hintHypershiftHtml: 'Controls what the physical "Hyper Response" thumb button does. <b>Layout Switch</b> uses it to switch which of the Analog Keys table\'s columns below is active: <b>Momentary</b> (default) behaves as before — held selects Layer1, released returns to Default. <b>Toggle</b> instead advances one layer every press (Default → Layer1 → Layer2 → Default… for 3 layers, or Default ↔ Layer1 for 2), and ignores release. <b>Modifier Key</b> disables layer switching entirely and just sends the chosen key (default Alt) on press/release, like any other key. Layer columns that aren\'t currently reachable are shown hatched below. The "Layer Indicator" panel further down reflects the active layer only in Layout Switch mode. <b>Disabled</b> (fork addition) makes the button do nothing: no layer switch, and without Interception your real keyboard\x27s Alt is no longer blocked (the button then just acts as a plain Alt key).',
     panelSensitivity: "Sensitivity (Actuation Point)",
     labelTOn: "Default t_on (press threshold, deeper)",
     labelTOff: "Default t_off (release threshold, shallower)",
@@ -451,12 +453,13 @@ const I18N = {
     labelHypershiftMode: "モード",
     optModeLayerSwitch: "レイアウト切替",
     optModeModifierKey: "修飾キー",
+    optModeDisabled: "無効 (ボタンを使わない)",
     labelHypershiftSwitchStyle: "切替方式",
     optStyleMomentary: "モーメンタリ(押している間)",
     optStyleToggle: "トグル(押すたびに切替)",
     labelHypershiftLayerCount: "レイヤー数",
     labelHypershiftModifierKey: "修飾キー",
-    hintHypershiftHtml: '物理的な「Hyper Response」親指ボタンの動作を設定する。<b>レイアウト切替</b>を選ぶと、下の「アナログキー」表のどの列が有効になるかをこのボタンで切り替える: <b>モーメンタリ</b>(既定)は従来どおり — 押している間はLayer1、離すと通常レイヤーに戻る。<b>トグル</b>は押すたびに1レイヤーずつ進む(3レイヤーなら 通常→Layer1→Layer2→通常…、2レイヤーなら 通常⇔Layer1)。離す動作は無視される。<b>修飾キー</b>を選ぶとレイアウト切替は一切行わず、選択したキー(既定はAlt)を押下/解放時にそのまま送信する、通常のキーと同じ動作になる。現在の設定では到達できないレイヤー列は下でハッチング表示される。さらに下の「レイヤーインジケータ」パネルは、レイアウト切替モードの時のみ現在のレイヤーを反映する。',
+    hintHypershiftHtml: '物理的な「Hyper Response」親指ボタンの動作を設定する。<b>レイアウト切替</b>を選ぶと、下の「アナログキー」表のどの列が有効になるかをこのボタンで切り替える: <b>モーメンタリ</b>(既定)は従来どおり — 押している間はLayer1、離すと通常レイヤーに戻る。<b>トグル</b>は押すたびに1レイヤーずつ進む(3レイヤーなら 通常→Layer1→Layer2→通常…、2レイヤーなら 通常⇔Layer1)。離す動作は無視される。<b>修飾キー</b>を選ぶとレイアウト切替は一切行わず、選択したキー(既定はAlt)を押下/解放時にそのまま送信する、通常のキーと同じ動作になる。現在の設定では到達できないレイヤー列は下でハッチング表示される。さらに下の「レイヤーインジケータ」パネルは、レイアウト切替モードの時のみ現在のレイヤーを反映する。<b>無効</b>(fork追加)を選ぶとボタンは何もしない: レイヤー切替もキー送信もせず、Interceptionなしの環境では実キーボードのAltも止めなくなる(その場合ボタン自体は普通のAltキーとして働く)。',
     panelSensitivity: "感度 (アクチュエーションポイント)",
     labelTOn: "既定値 t_on (押下判定・深く)",
     labelTOff: "既定値 t_off (解放判定・浅く)",
@@ -829,7 +832,7 @@ function updateHypershiftFieldVisibility() {
   const setVisible = (id, visible) => {
     document.getElementById(id).style.display = visible ? '' : 'none';
   };
-  setVisible('hypershift-switch-style-field', mode === 'layer_switch');
+  setVisible('hypershift-switch-style-field', mode === 'layer_switch');  // hidden for "disabled" too
   setVisible('hypershift-layer-count-field', mode === 'layer_switch' && style === 'toggle');
   setVisible('hypershift-modifier-key-field', mode === 'modifier_key');
   updateLayerColumnAvailability();
@@ -844,7 +847,7 @@ function updateHypershiftFieldVisibility() {
 // there either way), just visually marked as not currently in play.
 function reachableLayerCount() {
   const mode = document.getElementById('hypershift-mode').value;
-  if (mode === 'modifier_key') return 1;
+  if (mode === 'modifier_key' || mode === 'disabled') return 1;
   const style = document.getElementById('hypershift-switch-style').value;
   if (style === 'toggle') return Number(document.getElementById('hypershift-layer-count').value);
   return 2; // momentary

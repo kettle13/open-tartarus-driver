@@ -137,8 +137,8 @@ fn apply_hypershift(target: &mut HypershiftConfig, provided: &Option<RawHypershi
         match HypershiftMode::from_str(mode) {
             Some(m) => target.mode = m,
             None => eprintln!(
-                "WARNING: config.toml [hypershift] mode = \"{mode}\" is not \"layer_switch\" or \
-                 \"modifier_key\"; keeping the default (\"layer_switch\")."
+                "WARNING: config.toml [hypershift] mode = \"{mode}\" is not \"layer_switch\", \
+                 \"modifier_key\" or \"disabled\"; keeping the default (\"layer_switch\")."
             ),
         }
     }

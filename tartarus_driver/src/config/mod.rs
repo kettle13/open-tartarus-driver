@@ -62,6 +62,11 @@ pub struct AnalogKeymap {
 pub enum HypershiftMode {
     LayerSwitch,
     ModifierKey,
+    // Fork addition: the button does nothing (no layer switch, no key).
+    // Without Interception the physical Alt is simply passed through to
+    // the OS untouched (and a real keyboard's Alt is no longer blocked);
+    // with Interception the Tartarus's Alt is swallowed.
+    Disabled,
 }
 
 impl HypershiftMode {
@@ -69,6 +74,7 @@ impl HypershiftMode {
         match self {
             HypershiftMode::LayerSwitch => "layer_switch",
             HypershiftMode::ModifierKey => "modifier_key",
+            HypershiftMode::Disabled => "disabled",
         }
     }
 
@@ -76,6 +82,7 @@ impl HypershiftMode {
         match s {
             "layer_switch" => Some(HypershiftMode::LayerSwitch),
             "modifier_key" => Some(HypershiftMode::ModifierKey),
+            "disabled" => Some(HypershiftMode::Disabled),
             _ => None,
         }
     }

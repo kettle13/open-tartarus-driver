@@ -298,6 +298,9 @@ fn handle_interception_keyboard(
     let raw_code = code as u16;
 
     if from_tartarus && raw_code == SCANCODE_ALT {
+        if crate::cfg().hypershift.mode == crate::config::HypershiftMode::Disabled {
+            return; // fork: button disabled -> swallow the Tartarus's Alt, do nothing
+        }
         let key_down = !state.contains(KeyState::UP);
         println!(
             "[dpad] Tartarus Hyper Response (Alt) {} edge detected",

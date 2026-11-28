@@ -26,7 +26,7 @@
 mod load;
 mod payload;
 
-pub use load::{load, try_reload};
+pub use load::{load, load_from, try_reload};
 pub use payload::ConfigPayload;
 
 use crate::lighting::{self, Color, Effect, LayerIndicatorConfig, LightingConfig, WaveDirection};

@@ -198,6 +198,39 @@ struct LanguagePayload {
     language: String,
 }
 
+// Fork: profile management (see profiles.rs).
+#[derive(Serialize)]
+struct ProfilesInfo {
+    active: String,
+    profiles: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct NewProfilePayload {
+    name: String,
+    copy_from: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActivateProfilePayload {
+    name: String,
+}
+
+// `profile=<percent-encoded name>` from a query string, or the active
+// profile when absent/empty. Err for a name that can't be a profile file.
+fn profile_from_query(query: &str) -> Result<String, String> {
+    let raw = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("profile="))
+        .map(crate::profiles::percent_decode)
+        .filter(|s| !s.is_empty());
+    match raw {
+        None => Ok(crate::profiles::active()),
+        Some(name) if crate::profiles::valid_name(&name) => Ok(name),
+        Some(name) => Err(format!("invalid profile name: {name:?}")),
+    }
+}
+
 // Uses main.rs's shared analog_device_infos() filter, but never calls
 // std::process::exit on failure — that's fine for the normal driver's
 // fail-fast CLI startup, but this runs inside the long-lived configui web
@@ -292,9 +325,20 @@ fn handle_request(request: tiny_http::Request) {
     }
 
     let method = request.method().clone();
-    let url = request.url().to_string();
+    let full_url = request.url().to_string();
+    // Fork: split off the query string; `?profile=<name>` selects which
+    // profile /api/config and /api/language read/write (default: active).
+    let (url, query) = full_url.split_once('?').unwrap_or((full_url.as_str(), ""));
+    let profile = match profile_from_query(query) {
+        Ok(p) => p,
+        Err(e) => {
+            respond_ignore_error(request.respond(json_response(format!("{{\"ok\":false,\"error\":{e:?}}}"), 400)));
+            return;
+        }
+    };
+    let profile_path = crate::profiles::path_for(&profile);
 
-    let result = match (method, url.as_str()) {
+    let result = match (method, url) {
         (Method::Get, "/") => request.respond(
             Response::from_string(ASSET_HTML)
                 .with_header(header("Content-Type", "text/html; charset=utf-8")),
@@ -324,8 +368,30 @@ fn handle_request(request: tiny_http::Request) {
         (Method::Get, "/api/version") => {
             request.respond(json_response(format!("{{\"version\":{:?}}}", crate::VERSION), 200))
         }
+        (Method::Get, "/api/profiles") => {
+            let info = ProfilesInfo { active: crate::profiles::active(), profiles: crate::profiles::list() };
+            let json = serde_json::to_string(&info).unwrap_or_else(|_| "{\"active\":\"\",\"profiles\":[]}".to_string());
+            request.respond(json_response(json, 200))
+        }
+        (Method::Post, "/api/profiles/new") => {
+            let Ok((body, request)) = read_body_or_reject(request) else { return };
+            match serde_json::from_str::<NewProfilePayload>(&body) {
+                Ok(p) => {
+                    let copy_from = p.copy_from.filter(|s| crate::profiles::exists(s));
+                    respond_after_save(request, crate::profiles::create(&p.name, copy_from.as_deref()), None, "作成エラー")
+                }
+                Err(e) => respond_invalid_json(request, e),
+            }
+        }
+        (Method::Post, "/api/profiles/activate") => {
+            let Ok((body, request)) = read_body_or_reject(request) else { return };
+            match serde_json::from_str::<ActivateProfilePayload>(&body) {
+                Ok(p) => respond_after_save(request, crate::profiles::set_active(&p.name), None, "切替エラー"),
+                Err(e) => respond_invalid_json(request, e),
+            }
+        }
         (Method::Get, "/api/config") => {
-            let cfg: DriverConfig = crate::config::load();
+            let cfg: DriverConfig = crate::config::load_from(&profile_path);
             let payload = ConfigPayload::from_driver_config(&cfg);
             match serde_json::to_string(&payload) {
                 Ok(json) => request.respond(json_response(json, 200)),
@@ -337,9 +403,9 @@ fn handle_request(request: tiny_http::Request) {
             match serde_json::from_str::<ConfigPayload>(&body) {
                 Ok(payload) => respond_after_save(
                     request,
-                    payload.validate_and_save(),
+                    payload.validate_and_save_to(&profile_path),
                     Some(
-                        "configui: config.toml を更新しました。動作中の tartarus_driver は約1秒以内に自動で新しい割り当てを反映します。",
+                        "configui: プロファイルを保存しました。使用中のプロファイルなら、動作中の tartarus_driver が約1秒以内に自動で反映します。",
                     ),
                     "保存エラー",
                 ),
@@ -350,10 +416,10 @@ fn handle_request(request: tiny_http::Request) {
             let Ok((body, request)) = read_body_or_reject(request) else { return };
             match serde_json::from_str::<LanguagePayload>(&body) {
                 Ok(lang) => {
-                    let cfg: DriverConfig = crate::config::load();
+                    let cfg: DriverConfig = crate::config::load_from(&profile_path);
                     let mut payload = ConfigPayload::from_driver_config(&cfg);
                     payload.language = lang.language;
-                    respond_after_save(request, payload.validate_and_save(), None, "言語設定の保存エラー")
+                    respond_after_save(request, payload.validate_and_save_to(&profile_path), None, "言語設定の保存エラー")
                 }
                 Err(e) => respond_invalid_json(request, e),
             }

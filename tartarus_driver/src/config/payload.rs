@@ -229,11 +229,14 @@ impl ConfigPayload {
         Ok(())
     }
 
-    /// validate()s, then overwrites config.toml wholesale on success.
-    pub fn validate_and_save(&self) -> Result<(), String> {
+    /// Fork: validate()s, then overwrites the given file (a specific profile).
+    pub fn validate_and_save_to(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate()?;
-        std::fs::write(crate::config_path(), self.to_toml_string())
-            .map_err(|e| format!("config.tomlへの書き込みに失敗しました: {e}"))
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, self.to_toml_string())
+            .map_err(|e| format!("{} への書き込みに失敗しました: {e}", path.display()))
     }
 
     fn to_toml_string(&self) -> String {

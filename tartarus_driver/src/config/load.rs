@@ -321,6 +321,12 @@ pub fn load() -> DriverConfig {
 /// within an otherwise-valid file still fails open per-field exactly like
 /// `load()` always has (see the `apply_*` functions above) — only "no
 /// coherent file to parse at all" returns `None` here.
+/// Fork: like load(), but for an explicit file (a specific profile — used by
+/// configui to edit a profile other than the active one).
+pub fn load_from(path: &std::path::Path) -> DriverConfig {
+    try_reload_from(path).unwrap_or_else(DriverConfig::defaults)
+}
+
 pub fn try_reload() -> Option<DriverConfig> {
     try_reload_from(&crate::config_path())
 }

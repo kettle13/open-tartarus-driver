@@ -34,17 +34,39 @@ try {
 }
 
 # Stage a ready-to-run folder at .\bin (gitignored):
-#   tartarus_driver.exe, start.bat, start-tray.bat, configui.bat (always refreshed)
-#   config.toml (created from config.example.toml ONLY if missing — never
-#   overwrites your own settings; key01/key02 start as left/right auto-repeat)
-# The exe resolves config.toml and logs\ relative to its own folder, so
+#   tartarus_driver.exe, *.bat (always refreshed)
+#   "Tartarus Driver.lnk" — starts tray mode minimized (no lingering console)
+#   profiles\default.toml — created from config.example.toml ONLY when there
+#   is no profile and no legacy config.toml yet (never overwrites your own
+#   settings; key01/key02 = left/right auto-repeat, Hyper Shift disabled).
+#   A legacy bin\config.toml is copied into profiles\ by the driver itself.
+# The exe resolves profiles\ and logs\ relative to its own folder, so
 # everything stays inside bin.
 $bin = Join-Path $PSScriptRoot 'bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
+$running = Get-Process tartarus_driver -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq (Join-Path $bin 'tartarus_driver.exe') }
+if ($running) {
+    throw "bin\tartarus_driver.exe is running (PID $($running.Id -join ', ')). Exit it (tray menu Exit / close the start.bat or configui.bat window) and run build.ps1 again."
+}
 Copy-Item (Join-Path $PSScriptRoot 'tartarus_driver\target\release\tartarus_driver.exe') $bin -Force
 Copy-Item (Join-Path $PSScriptRoot 'bin-template\*.bat') $bin -Force
-$cfg = Join-Path $bin 'config.toml'
-if (-not (Test-Path $cfg)) {
+
+$lnk = Join-Path $bin 'Tartarus Driver.lnk'
+$shell = New-Object -ComObject WScript.Shell
+$sc = $shell.CreateShortcut($lnk)
+$sc.TargetPath = Join-Path $bin 'tartarus_driver.exe'
+$sc.Arguments = 'tray'
+$sc.WorkingDirectory = $bin
+$sc.WindowStyle = 7  # minimized: the console closes itself right away (FreeConsole)
+$sc.Description = 'Tartarus Pro driver (tray)'
+$sc.Save()
+
+$profilesDir = Join-Path $bin 'profiles'
+$hasProfiles = (Test-Path $profilesDir) -and (Get-ChildItem $profilesDir -Filter *.toml -ErrorAction SilentlyContinue)
+$cfg = Join-Path $profilesDir 'default.toml'
+if (-not $hasProfiles -and -not (Test-Path (Join-Path $bin 'config.toml'))) {
+    New-Item -ItemType Directory -Force $profilesDir | Out-Null
     $text = Get-Content (Join-Path $PSScriptRoot 'config.example.toml') -Raw -Encoding UTF8
     $text = $text -replace '(?m)^key01 = "1"$', 'key01 = "MOUSE_LEFT_REPEAT"'
     $text = $text -replace '(?m)^key02 = "2"$', 'key02 = "MOUSE_RIGHT_REPEAT"'

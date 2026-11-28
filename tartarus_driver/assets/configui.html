@@ -157,9 +157,9 @@
     cursor: pointer;
   }
   button:disabled { opacity: 0.5; cursor: default; }
-  #status { font-size: 0.9rem; }
-  #status.ok { color: var(--ok); }
-  #status.err { color: var(--err); }
+  #status, #profile-status { font-size: 0.9rem; }
+  #status.ok, #profile-status.ok { color: var(--ok); }
+  #status.err, #profile-status.err { color: var(--err); }
 </style>
 </head>
 <body>
@@ -178,6 +178,26 @@
     picks up the change automatically within about a second — no restart needed (this page itself never
     reads keystrokes).
   </p>
+
+  <div class="panel">
+    <h2 data-i18n="panelProfile">Profile</h2>
+    <div class="grid4">
+      <div class="field">
+        <label data-i18n="labelProfileEditing">Editing</label>
+        <select id="profile-select"></select>
+      </div>
+      <div class="field">
+        <label data-i18n="labelProfileActive">In use by the driver</label>
+        <div><b id="profile-active"></b> <button id="profile-activate-btn" type="button" data-i18n="btnProfileActivate">Use this profile</button></div>
+      </div>
+      <div class="field">
+        <label data-i18n="labelProfileNew">New profile (copy of the one being edited)</label>
+        <div><input type="text" id="profile-new-name" maxlength="40" style="width:10rem"> <button id="profile-new-btn" type="button" data-i18n="btnProfileNew">Create</button></div>
+      </div>
+    </div>
+    <p class="hint" data-i18n-html="hintProfileHtml"></p>
+    <span id="profile-status"></span>
+  </div>
 
   <div class="panel">
     <h2 data-i18n="panelHypershift">Hyper Shift</h2>
@@ -360,7 +380,7 @@
 const I18N = {
   en: {
     pageTitle: "Tartarus Pro Key Remap Settings",
-    subtitleHtml: 'Saving overwrites <code>config.toml</code>. If <code>tartarus_driver</code> is already running, it picks up the change automatically within about a second — no restart needed (this page itself never reads keystrokes).',
+    subtitleHtml: 'Saving overwrites the profile being edited (see Profile below). If <code>tartarus_driver</code> is already running, it picks up the change automatically within about a second — no restart needed (this page itself never reads keystrokes).',
     panelAnalog: "Analog Keys (20 keys)",
     thKey: "Key",
     thDefaultLayer: "Default Layer",
@@ -429,6 +449,16 @@ const I18N = {
     btnSave: "Save",
     statusSaving: "Saving...",
     statusSaved: "Saved. Applies automatically within ~1s if tartarus_driver is running.",
+    panelProfile: "Profile",
+    labelProfileEditing: "Editing",
+    labelProfileActive: "In use by the driver",
+    btnProfileActivate: "Use this profile",
+    labelProfileNew: "New profile (copy of the one being edited)",
+    btnProfileNew: "Create",
+    hintProfileHtml: 'Each profile is one file in the <code>profiles</code> folder. Everything below edits the profile selected in <b>Editing</b>. Switch the profile the driver uses with <b>Use this profile</b> or from the tray icon menu (Switch).',
+    profileInUseSuffix: " (in use)",
+    profileCreated: "Created.",
+    profileActivated: "Now in use.",
     statusErrorPrefix: "Error: ",
     statusNetworkErrorPrefix: "Network error: ",
     calibPromptPressKeys: "Try pressing keys...",
@@ -437,7 +467,7 @@ const I18N = {
   },
   ja: {
     pageTitle: "Tartarus Pro キーリマップ設定",
-    subtitleHtml: '保存すると <code>config.toml</code> を上書きします。<code>tartarus_driver</code> が既に動いていれば、約1秒以内に自動的に反映されます(再起動不要。このページ自体はキー入力を監視しません)。',
+    subtitleHtml: '保存すると、編集中のプロファイル(下の「プロファイル」欄)を上書きします。<code>tartarus_driver</code> が既に動いていれば、約1秒以内に自動的に反映されます(再起動不要。このページ自体はキー入力を監視しません)。',
     panelAnalog: "アナログキー (20キー)",
     thKey: "キー",
     thDefaultLayer: "通常レイヤー",
@@ -506,6 +536,16 @@ const I18N = {
     btnSave: "保存",
     statusSaving: "保存中...",
     statusSaved: "保存しました。tartarus_driverが動いていれば約1秒以内に自動反映されます。",
+    panelProfile: "プロファイル",
+    labelProfileEditing: "編集中",
+    labelProfileActive: "ドライバが使用中",
+    btnProfileActivate: "このプロファイルを使う",
+    labelProfileNew: "新規作成 (編集中のものをコピー)",
+    btnProfileNew: "作成",
+    hintProfileHtml: 'プロファイルは <code>profiles</code> フォルダの1ファイルずつ。このページの下の設定はすべて「編集中」のプロファイルに対するもの。ドライバが使うプロファイルは「このプロファイルを使う」か、タスクトレイのメニュー(Switch)で切り替える。',
+    profileInUseSuffix: " (使用中)",
+    profileCreated: "作成しました。",
+    profileActivated: "使用中にしました。",
     statusErrorPrefix: "エラー: ",
     statusNetworkErrorPrefix: "通信エラー: ",
     calibPromptPressKeys: "キーを押してみてください...",
@@ -515,6 +555,69 @@ const I18N = {
 };
 
 let currentLang = 'en';
+
+// Fork: config profiles. EDIT_PROFILE is the profile this page edits —
+// ?profile=<name> in the URL, else the one the driver is using.
+const URL_PARAMS = new URLSearchParams(location.search);
+let EDIT_PROFILE = URL_PARAMS.get('profile') || '';
+function profileQuery() {
+  return '?profile=' + encodeURIComponent(EDIT_PROFILE);
+}
+
+function setProfileStatus(text, ok) {
+  const el = document.getElementById('profile-status');
+  el.textContent = text;
+  el.className = ok ? 'ok' : 'err';
+}
+
+async function loadProfiles() {
+  const info = await fetch('/api/profiles').then(r => r.json());
+  if (!EDIT_PROFILE) EDIT_PROFILE = info.active;
+  const sel = document.getElementById('profile-select');
+  sel.replaceChildren();
+  const names = info.profiles.includes(EDIT_PROFILE) ? info.profiles : [EDIT_PROFILE, ...info.profiles];
+  for (const name of names) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name + (name === info.active ? I18N[currentLang].profileInUseSuffix : '');
+    if (name === EDIT_PROFILE) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  document.getElementById('profile-active').textContent = info.active;
+  document.getElementById('profile-activate-btn').disabled = info.active === EDIT_PROFILE;
+  document.title = I18N[currentLang].pageTitle + ' - ' + EDIT_PROFILE;
+}
+
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok && data.ok, error: data.error || res.status };
+}
+
+async function activateProfile() {
+  const r = await postJson('/api/profiles/activate', { name: EDIT_PROFILE });
+  if (r.ok) {
+    setProfileStatus(I18N[currentLang].profileActivated, true);
+    await loadProfiles();
+  } else {
+    setProfileStatus(I18N[currentLang].statusErrorPrefix + r.error, false);
+  }
+}
+
+async function createProfile() {
+  const name = document.getElementById('profile-new-name').value.trim();
+  if (!name) return;
+  const r = await postJson('/api/profiles/new', { name, copy_from: EDIT_PROFILE });
+  if (r.ok) {
+    location.search = '?profile=' + encodeURIComponent(name);
+  } else {
+    setProfileStatus(I18N[currentLang].statusErrorPrefix + r.error, false);
+  }
+}
 let KEY_CATEGORIES = { basic: [], media: [], mouse: [] };
 
 function applyLanguage(lang) {
@@ -535,7 +638,7 @@ function applyLanguage(lang) {
 async function setLanguage(lang) {
   applyLanguage(lang);
   try {
-    await fetch('/api/language', {
+    await fetch('/api/language' + profileQuery(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ language: lang }),
@@ -630,13 +733,15 @@ function pickerValue(idPrefix) {
 }
 
 async function init() {
+  await loadProfiles();
   const [options, config, versionInfo] = await Promise.all([
     fetch('/api/key-options').then(r => r.json()),
-    fetch('/api/config').then(r => r.json()),
+    fetch('/api/config' + profileQuery()).then(r => r.json()),
     fetch('/api/version').then(r => r.json()).catch(() => null),
   ]);
   KEY_CATEGORIES = options;
   applyLanguage(config.language || 'en');
+  await loadProfiles(); // re-render labels/title in the chosen language
   if (versionInfo && versionInfo.version) {
     document.getElementById('version-tag').textContent = 'v' + versionInfo.version;
   }
@@ -919,7 +1024,7 @@ async function save() {
   };
 
   try {
-    const res = await fetch('/api/config', {
+    const res = await fetch('/api/config' + profileQuery(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -941,6 +1046,14 @@ async function save() {
 }
 
 document.getElementById('save-btn').addEventListener('click', save);
+document.getElementById('profile-select').addEventListener('change', (e) => {
+  location.search = '?profile=' + encodeURIComponent(e.target.value);
+});
+document.getElementById('profile-activate-btn').addEventListener('click', activateProfile);
+document.getElementById('profile-new-btn').addEventListener('click', createProfile);
+document.getElementById('profile-new-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') createProfile();
+});
 document.getElementById('lighting-effect').addEventListener('change', updateLightingFieldVisibility);
 document.getElementById('hypershift-mode').addEventListener('change', updateHypershiftFieldVisibility);
 document.getElementById('hypershift-switch-style').addEventListener('change', updateHypershiftFieldVisibility);
@@ -952,7 +1065,13 @@ window.addEventListener('beforeunload', () => {
     navigator.sendBeacon('/api/calibration/stop');
   }
 });
-init();
+init().then(() => {
+  if (URL_PARAMS.has('new')) {
+    const input = document.getElementById('profile-new-name');
+    input.scrollIntoView();
+    input.focus();
+  }
+});
 </script>
 </body>
 </html>

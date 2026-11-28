@@ -12,6 +12,7 @@ mod hypershift;
 mod lighting;
 mod mouse;
 mod probe;
+mod profiles;
 mod tray;
 mod vkname;
 use windows::Win32::Foundation::BOOL;
@@ -58,8 +59,10 @@ pub fn app_root() -> std::path::PathBuf {
     exe_dir
 }
 
+// Fork: resolves to the ACTIVE PROFILE's file (profiles/<name>.toml) — see
+// profiles.rs. Every existing reader/writer follows the active profile.
 pub fn config_path() -> std::path::PathBuf {
-    app_root().join("config.toml")
+    profiles::path_for(&profiles::active())
 }
 
 fn log_path() -> std::path::PathBuf {
@@ -687,6 +690,7 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
     // handle.
     set_cfg(config::load());
     let mut config_mtime = config_mtime_now();
+    let mut profile_gen = profiles::generation();
     let mut last_reload_check = Instant::now();
 
     // Kept open (not just a local inside this block) for the lifetime of the
@@ -761,11 +765,15 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
         // comment in config/load.rs for why a syntax error must never fall back
         // to hardcoded defaults on a live reload the way startup's load()
         // does.
-        if last_reload_check.elapsed() >= Duration::from_secs(1) {
+        if last_reload_check.elapsed() >= Duration::from_secs(1) || profiles::generation() != profile_gen {
             last_reload_check = Instant::now();
             let mtime = config_mtime_now();
-            if mtime != config_mtime {
+            // Fork: a profile switch (tray menu) also triggers a reload, even if
+            // the new file happens to share the old one's mtime.
+            let cur_gen = profiles::generation();
+            if mtime != config_mtime || cur_gen != profile_gen {
                 config_mtime = mtime;
+                profile_gen = cur_gen;
                 match config::try_reload() {
                     Some(new_cfg) => {
                         set_cfg(new_cfg);

@@ -1,52 +1,94 @@
 // System tray icon for the `tray` subcommand. Runs on its own thread with
 // its own hidden window and message loop — the same "auxiliary thread, own
-// message pump" pattern already used for the Hypershift hook thread
-// (spawn_hypershift_hook_thread), just with a real (invisible) window
-// instead of a message-only one, because Shell_NotifyIconW needs an HWND
+// message pump" pattern already used for the Hypershift hook thread, just
+// with a real (invisible) window, because Shell_NotifyIconW needs an HWND
 // that can receive the taskbar callback message and TrackPopupMenu needs a
 // window to anchor the popup to.
 //
-// Menu: "設定を開く" opens the configui web page (assumed already running —
-// see run_tray_mode in main.rs, which starts it on its own thread before this
-// one) in the default browser; a disabled "バージョン: vX.Y.Z" line for at-a-
-// glance version info; "アップデートを確認" opens the public repo's Releases
-// page (no auto-update check of any kind — this project makes no background
-// network calls on its own, by design; it's just a shortcut to the URL);
-// "終了" sets the same SHUTDOWN_REQUESTED flag the console Ctrl handler uses,
-// so the main analog-read loop exits through its normal cleanup path (force-
-// releasing any held key) exactly the same way either shutdown trigger would.
+// Fork: reworked around config profiles (see profiles.rs).
+//   Hover tooltip: "Tartarus: <active profile>"
+//   Menu (left or right click):
+//     Current: <active profile>      (disabled, informational)
+//     Switch  > <each profile>        (check mark on the active one)
+//     Config  > New...                (configui page, new-profile form)
+//               <each profile>        (configui page editing that profile)
+//     Exit                            (stops the whole driver)
+// "Exit" sets the same SHUTDOWN_REQUESTED flag the console Ctrl handler
+// uses, so the main loop exits through its normal cleanup path (releasing
+// any held key/click). The tooltip is refreshed on a 1 s timer, so it also
+// follows a switch made from the configui page.
 
 use crate::{eprintln, println, SHUTDOWN_REQUESTED};
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 use windows::core::w;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage, RegisterClassExW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, MF_DISABLED,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-    WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW, WS_OVERLAPPED,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage, RegisterClassExW, SetForegroundWindow,
+    SetTimer, TrackPopupMenu, TranslateMessage, HICON, HMENU, IDI_APPLICATION, MF_CHECKED, MF_DISABLED, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND,
+    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 1;
-const IDM_OPEN_SETTINGS: usize = 1;
-const IDM_QUIT: usize = 2;
-const IDM_VERSION: usize = 3;
-const IDM_CHECK_UPDATES: usize = 4;
+const IDM_CURRENT: usize = 1;
+const IDM_EXIT: usize = 2;
+const IDM_NEW: usize = 3;
+// Per-profile commands: base + index into the snapshot taken when the menu
+// was built (MENU_PROFILES), so a profile list change between opening the
+// menu and clicking can't mis-target.
+const IDM_SWITCH_BASE: usize = 1000;
+const IDM_EDIT_BASE: usize = 2000;
+const MAX_MENU_PROFILES: usize = 900;
+const TOOLTIP_TIMER_ID: usize = 1;
 const TRAY_ICON_ID: u32 = 1;
 const CLASS_NAME: PCWSTR = w!("TartarusDriverTrayWindowClass");
 
-// Public repo's Releases page — where a newer version, if any, would be
-// published. This project has no auto-update check of its own (no telemetry,
-// no background network calls by design); this menu item just saves the user
-// from having to remember the URL.
-const RELEASES_URL: &str = "https://github.com/ultramonaka/open-tartarus-driver/releases";
+static MENU_PROFILES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static SHOWN_TIP: Mutex<String> = Mutex::new(String::new());
+
+fn tooltip_text() -> String {
+    format!("Tartarus: {}", crate::profiles::active())
+}
+
+fn base_nid(hwnd: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    }
+}
+
+fn set_tip(nid: &mut NOTIFYICONDATAW, text: &str) {
+    nid.szTip = [0; 128];
+    for (dst, src) in nid.szTip.iter_mut().take(127).zip(text.encode_utf16()) {
+        *dst = src;
+    }
+}
+
+/// Updates the hover tooltip if the active profile changed.
+fn refresh_tooltip(hwnd: HWND) {
+    let text = tooltip_text();
+    let mut shown = SHOWN_TIP.lock().unwrap();
+    if *shown == text {
+        return;
+    }
+    let mut nid = base_nid(hwnd);
+    nid.uFlags = NIF_TIP;
+    set_tip(&mut nid, &text);
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+    *shown = text;
+}
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
@@ -59,15 +101,33 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_TIMER => {
+            refresh_tooltip(hwnd);
+            LRESULT(0)
+        }
         WM_COMMAND => {
-            match wparam.0 & 0xffff {
-                IDM_OPEN_SETTINGS => open_settings_page(),
-                IDM_CHECK_UPDATES => open_releases_page(),
-                IDM_QUIT => {
-                    println!("[tray] \"終了\"が選択されました。シャットダウンします。");
+            let id = wparam.0 & 0xffff;
+            let pick = |base: usize| MENU_PROFILES.lock().unwrap().get(id - base).cloned();
+            match id {
+                IDM_EXIT => {
+                    println!("[tray] Exit selected — shutting down.");
                     SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
                     unsafe {
                         let _ = DestroyWindow(hwnd);
+                    }
+                }
+                IDM_NEW => open_configui("/?new=1"),
+                _ if (IDM_SWITCH_BASE..IDM_SWITCH_BASE + MAX_MENU_PROFILES).contains(&id) => {
+                    if let Some(name) = pick(IDM_SWITCH_BASE) {
+                        if let Err(e) = crate::profiles::set_active(&name) {
+                            eprintln!("[tray] WARNING: could not switch to \"{name}\": {e}");
+                        }
+                        refresh_tooltip(hwnd);
+                    }
+                }
+                _ if (IDM_EDIT_BASE..IDM_EDIT_BASE + MAX_MENU_PROFILES).contains(&id) => {
+                    if let Some(name) = pick(IDM_EDIT_BASE) {
+                        open_configui(&format!("/?profile={}", crate::profiles::percent_encode(&name)));
                     }
                 }
                 _ => {}
@@ -75,12 +135,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_DESTROY => {
-            let nid = NOTIFYICONDATAW {
-                cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: hwnd,
-                uID: TRAY_ICON_ID,
-                ..Default::default()
-            };
+            let nid = base_nid(hwnd);
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
                 PostQuitMessage(0);
@@ -91,22 +146,48 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     }
 }
 
-fn show_context_menu(hwnd: HWND) {
+fn append(menu: HMENU, flags: windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_FLAGS, id: usize, text: &str) {
+    let wide = to_wide(text);
     unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
+        let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
+    }
+}
+
+fn show_context_menu(hwnd: HWND) {
+    let active = crate::profiles::active();
+    let mut profiles = crate::profiles::list();
+    profiles.truncate(MAX_MENU_PROFILES);
+    *MENU_PROFILES.lock().unwrap() = profiles.clone();
+
+    unsafe {
+        let (Ok(menu), Ok(switch_menu), Ok(config_menu)) = (CreatePopupMenu(), CreatePopupMenu(), CreatePopupMenu())
+        else {
             return;
         };
-        let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN_SETTINGS, w!("設定を開く (configui)"));
-        let version_label = to_wide(&format!("バージョン: v{}", crate::VERSION));
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING | MF_GRAYED | MF_DISABLED,
-            IDM_VERSION,
-            PCWSTR(version_label.as_ptr()),
-        );
-        let _ = AppendMenuW(menu, MF_STRING, IDM_CHECK_UPDATES, w!("アップデートを確認 (GitHub)"));
+
+        if profiles.is_empty() {
+            append(switch_menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, "(no profiles yet)");
+        }
+        for (i, name) in profiles.iter().enumerate() {
+            let flags = if *name == active { MF_STRING | MF_CHECKED } else { MF_STRING };
+            append(switch_menu, flags, IDM_SWITCH_BASE + i, name);
+        }
+
+        append(config_menu, MF_STRING, IDM_NEW, "New...");
+        if !profiles.is_empty() {
+            let _ = AppendMenuW(config_menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
+        for (i, name) in profiles.iter().enumerate() {
+            append(config_menu, MF_STRING, IDM_EDIT_BASE + i, &format!("Edit: {name}"));
+        }
+
+        append(menu, MF_STRING | MF_GRAYED | MF_DISABLED, IDM_CURRENT, &format!("Current: {active}"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, IDM_QUIT, w!("終了"));
+        append(menu, MF_POPUP, switch_menu.0 as usize, "Switch");
+        append(menu, MF_POPUP, config_menu.0 as usize, "Config");
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        append(menu, MF_STRING, IDM_EXIT, "Exit");
+
         let mut point = Default::default();
         let _ = GetCursorPos(&mut point);
         // Undocumented-but-required Win32 gotcha for tray-icon popup menus:
@@ -115,21 +196,17 @@ fn show_context_menu(hwnd: HWND) {
         // elsewhere.
         let _ = SetForegroundWindow(hwnd);
         let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_LEFTALIGN, point.x, point.y, 0, hwnd, None);
+        // Destroying the parent also destroys the attached submenus.
+        let _ = DestroyMenu(menu);
     }
 }
 
-fn open_settings_page() {
+fn open_configui(path_and_query: &str) {
+    let url = to_wide(&format!("http://127.0.0.1:7878{path_and_query}"));
     unsafe {
         // Fire-and-forget: ShellExecuteW's return value here is an HINSTANCE
         // (legacy ABI quirk), not worth inspecting — worst case the browser
         // just doesn't open, which the user notices immediately.
-        let _ = ShellExecuteW(None, w!("open"), w!("http://127.0.0.1:7878/"), None, None, SW_SHOWNORMAL);
-    }
-}
-
-fn open_releases_page() {
-    unsafe {
-        let url = to_wide(RELEASES_URL);
         let _ = ShellExecuteW(None, w!("open"), PCWSTR(url.as_ptr()), None, None, SW_SHOWNORMAL);
     }
 }
@@ -178,25 +255,20 @@ pub fn spawn_tray_icon_thread() {
         };
 
         let icon: HICON = LoadIconW(None, IDI_APPLICATION).unwrap_or_default();
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: hwnd,
-            uID: TRAY_ICON_ID,
-            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-            uCallbackMessage: WM_TRAYICON,
-            hIcon: icon,
-            ..Default::default()
-        };
-        let tip: Vec<u16> = "Tartarus Driver\0".encode_utf16().collect();
-        for (dst, src) in nid.szTip.iter_mut().zip(tip.iter()) {
-            *dst = *src;
-        }
+        let mut nid = base_nid(hwnd);
+        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAYICON;
+        nid.hIcon = icon;
+        let tip = tooltip_text();
+        set_tip(&mut nid, &tip);
 
         if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
             eprintln!("[tray] WARNING: failed to add tray icon.");
         } else {
-            println!("[tray] トレイアイコンを表示しました。右クリックでメニュー(設定を開く / 終了)。");
+            *SHOWN_TIP.lock().unwrap() = tip;
+            println!("[tray] Tray icon added. Right-click for Current / Switch / Config / Exit.");
         }
+        let _ = SetTimer(hwnd, TOOLTIP_TIMER_ID, 1000, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

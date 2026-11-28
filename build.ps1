@@ -6,7 +6,7 @@
 #
 #   .\build.ps1            # release build + tests
 #   .\build.ps1 -NoTest    # release build only
-# Output: tartarus_driver\target\release\tartarus_driver.exe
+# Output: .\bin (exe + start/configui bats + config.toml; see the end of this script)
 param([switch]$NoTest)
 $ErrorActionPreference = 'Stop'
 
@@ -29,7 +29,26 @@ try {
         cargo test
         if ($LASTEXITCODE -ne 0) { throw "cargo test failed ($LASTEXITCODE)" }
     }
-    Write-Host "Built: $(Resolve-Path target\release\tartarus_driver.exe)"
 } finally {
     Pop-Location
 }
+
+# Stage a ready-to-run folder at .\bin (gitignored):
+#   tartarus_driver.exe, start.bat, start-tray.bat, configui.bat (always refreshed)
+#   config.toml (created from config.example.toml ONLY if missing — never
+#   overwrites your own settings; key01/key02 start as left/right auto-repeat)
+# The exe resolves config.toml and logs\ relative to its own folder, so
+# everything stays inside bin.
+$bin = Join-Path $PSScriptRoot 'bin'
+New-Item -ItemType Directory -Force $bin | Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'tartarus_driver\target\release\tartarus_driver.exe') $bin -Force
+Copy-Item (Join-Path $PSScriptRoot 'bin-template\*.bat') $bin -Force
+$cfg = Join-Path $bin 'config.toml'
+if (-not (Test-Path $cfg)) {
+    $text = Get-Content (Join-Path $PSScriptRoot 'config.example.toml') -Raw -Encoding UTF8
+    $text = $text -replace '(?m)^key01 = "1"$', 'key01 = "MOUSE_LEFT_REPEAT"'
+    $text = $text -replace '(?m)^key02 = "2"$', 'key02 = "MOUSE_RIGHT_REPEAT"'
+    [System.IO.File]::WriteAllText($cfg, $text, (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "Created $cfg (key01 = left auto-repeat, key02 = right auto-repeat)"
+}
+Write-Host "Ready: $bin"

@@ -33,7 +33,19 @@ repeat_rate = 20
 ```
 
 PATHに `cargo` がなければ、`G:\Tools\rust`（または環境変数 `TARTARUS_RUST_ROOT`）にあるrustupのRustを使います。
-生成物は `tartarus_driver\target\release\tartarus_driver.exe` です。
+
+ビルドが終わると、`bin\` に実行に必要なものがそろいます（`bin\` はgitの管理外です）。
+
+| ファイル | 内容 |
+|---|---|
+| `tartarus_driver.exe` | 本体（ビルドのたびに更新） |
+| `start.bat` | コンソール表示で起動。終了後にログの場所を表示して止まる |
+| `start-tray.bat` | タスクトレイ常駐で起動 |
+| `configui.bat` | 設定画面をブラウザで開く |
+| `config.toml` | 設定。**ないときだけ**作る（再ビルドしても上書きしない）。初期状態は key01=左連打、key02=右連打 |
+| `logs\run.log` | 実行ログ（自動作成） |
+
+`bin` フォルダは丸ごと別の場所へ移しても動きます。
 
 ## 注意
 

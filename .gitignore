@@ -30,5 +30,8 @@ interception.dll
 # source. See config.example.toml for the documented schema/defaults.
 /config.toml
 
+# Fork: ready-to-run folder staged by build.ps1 (exe, bats, your config.toml, logs)
+/bin/
+
 # Output of scripts/make-public-release-zip.ps1
 /dist/

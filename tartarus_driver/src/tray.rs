@@ -201,7 +201,39 @@ fn show_context_menu(hwnd: HWND) {
     }
 }
 
+// Fork: true if something on 127.0.0.1:7878 answers HTTP within 2 s (e.g.
+// a separate configui.bat). Used when this process couldn't bind the port,
+// so a stuck holder of the port gets a clear message instead of a browser
+// tab that never loads.
+fn configui_port_answers() -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let addr = SocketAddr::from(([127, 0, 0, 1], 7878));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+    if s.write_all(b"GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:7878\r\nConnection: close\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut head = [0u8; 12];
+    matches!(s.read(&mut head), Ok(n) if n >= 5 && head.starts_with(b"HTTP/"))
+}
+
 fn open_configui(path_and_query: &str) {
+    if !crate::configui::SERVER_RUNNING.load(Ordering::SeqCst) && !configui_port_answers() {
+        eprintln!("[tray] configui server not running and port 7878 not answering; not opening the browser.");
+        crate::instance::show_dialog(
+            "設定画面を開けません。\n\n\
+             設定画面用のポート (127.0.0.1:7878) を別のプログラムが使っていて、応答もありません。\n\
+             前回のドライバが終了処理の途中で止まっている可能性があります。\n\n\
+             タスクマネージャーで古い tartarus_driver.exe を終了するか、PCを再起動してください。\n\
+             ポートが空けば、このドライバのまま5秒以内に設定画面が使えるようになります。",
+        );
+        return;
+    }
     let url = to_wide(&format!("http://127.0.0.1:7878{path_and_query}"));
     unsafe {
         // Fire-and-forget: ShellExecuteW's return value here is an HINSTANCE

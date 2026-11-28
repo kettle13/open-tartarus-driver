@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 mod config;
 mod configui;
+mod instance;
 mod dpad;
 mod emulate;
 mod hypershift;
@@ -136,12 +137,32 @@ fn init_log_file() {
                     let _ = file.write_all(b"\n");
                 }
             });
-            std::println!("Logging to {}", path.display());
+            console_line(false, &format!("Logging to {}", path.display()));
         }
-        Err(e) => std::eprintln!(
-            "WARNING: could not open log file {}: {e} (console-only)",
-            path.display()
+        Err(e) => console_line(
+            true,
+            &format!("WARNING: could not open log file {}: {e} (console-only)", path.display()),
         ),
+    }
+}
+
+// Fork: console half of println!/eprintln!. std::println! PANICS when the
+// write fails, which is what happens in `tray` mode once the console that
+// was detached by FreeConsole goes away: the configui server and Hypershift
+// hook threads died on their first log line, and the main thread on the
+// first key press. Here write errors are ignored, and tray mode turns
+// console output off entirely (CONSOLE_OUTPUT=false) before detaching.
+pub static CONSOLE_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn console_line(to_stderr: bool, s: &str) {
+    use std::io::Write;
+    if !CONSOLE_OUTPUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if to_stderr {
+        let _ = writeln!(std::io::stderr(), "{s}");
+    } else {
+        let _ = writeln!(std::io::stdout(), "{s}");
     }
 }
 
@@ -152,10 +173,10 @@ fn init_log_file() {
 // regardless of where `mod config;` etc. appear relative to these definitions.
 #[macro_export]
 macro_rules! println {
-    () => {{ std::println!(); }};
+    () => {{ $crate::console_line(false, ""); }};
     ($($arg:tt)*) => {{
         let s = format!($($arg)*);
-        std::println!("{s}");
+        $crate::console_line(false, &s);
         if let Some(tx) = $crate::LOG_SENDER.get() {
             let _ = tx.send(s);
         }
@@ -163,10 +184,10 @@ macro_rules! println {
 }
 #[macro_export]
 macro_rules! eprintln {
-    () => {{ std::eprintln!(); }};
+    () => {{ $crate::console_line(true, ""); }};
     ($($arg:tt)*) => {{
         let s = format!($($arg)*);
-        std::eprintln!("{s}");
+        $crate::console_line(true, &s);
         if let Some(tx) = $crate::LOG_SENDER.get() {
             let _ = tx.send(s);
         }
@@ -533,10 +554,32 @@ fn build_razer_cmd(txn: u8, class: u8, cmd: u8, args: &[u8]) -> [u8; 91] {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
+    let subcommand = env::args().nth(1);
+
+    // Fork: only one driver at a time (see instance.rs). Checked before
+    // init_log_file so a refused second start doesn't truncate the running
+    // driver's run.log.
+    let is_tray = subcommand.as_deref() == Some("tray");
+    let is_driver_run = is_tray || subcommand.as_deref().is_none_or(|s| s.parse::<u64>().is_ok());
+    let _instance_guard = if is_driver_run {
+        match instance::acquire() {
+            Some(h) => Some(h),
+            None => {
+                if is_tray {
+                    instance::show_dialog(instance::ALREADY_RUNNING_MESSAGE);
+                } else {
+                    console_line(true, instance::ALREADY_RUNNING_MESSAGE);
+                }
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
     init_log_file();
     println!("tartarus_driver v{VERSION}");
 
-    let subcommand = env::args().nth(1);
     match subcommand.as_deref() {
         Some("configui") => {
             configui::run_configui_server();
@@ -601,11 +644,12 @@ fn main() {
 // path — indefinitely, stopped by the tray menu's "終了" (or Ctrl+C, on the
 // off chance a console is still attached after all).
 fn run_tray_mode() {
+    CONSOLE_OUTPUT.store(false, Ordering::SeqCst);
     unsafe {
         let _ = FreeConsole();
     }
 
-    std::thread::spawn(configui::run_configui_server);
+    std::thread::spawn(|| configui::run_configui_server_with(true));
     tray::spawn_tray_icon_thread();
 
     run_driver(true, 0);

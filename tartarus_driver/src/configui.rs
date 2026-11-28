@@ -292,17 +292,43 @@ fn run_calibration_thread() {
     println!("[calibration] Stopped.");
 }
 
+// Fork: true once this process is serving the page (tray.rs checks it
+// before opening the browser).
+pub static SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
+
 pub fn run_configui_server() {
-    let server = match Server::http(("127.0.0.1", PORT)) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!(
-                "configui: 127.0.0.1:{PORT} でローカルサーバーを起動できませんでした: {e} \
-                 (他のプロセスがこのポートを使用中の可能性があります)"
-            );
-            return;
+    run_configui_server_with(false);
+}
+
+/// `retry` (tray mode): if the port is taken, keep retrying every 5 s
+/// instead of giving up, so the tray's Config items start working as soon
+/// as the other process (configui.bat, or an old driver stuck exiting)
+/// releases it.
+pub fn run_configui_server_with(retry: bool) {
+    let mut warned = false;
+    let server = loop {
+        match Server::http(("127.0.0.1", PORT)) {
+            Ok(s) => break s,
+            Err(e) => {
+                if !warned {
+                    eprintln!(
+                        "configui: 127.0.0.1:{PORT} でローカルサーバーを起動できませんでした: {e} \
+                         (他のプロセスがこのポートを使用中の可能性があります){}",
+                        if retry { "。5秒ごとに再試行します" } else { "" }
+                    );
+                    warned = true;
+                }
+                if !retry {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
         }
     };
+    if warned {
+        println!("configui: 再試行で 127.0.0.1:{PORT} のサーバーを起動しました");
+    }
+    SERVER_RUNNING.store(true, Ordering::SeqCst);
     println!("configui: ブラウザで http://127.0.0.1:{PORT}/ を開いてください (終了はCtrl+C)");
 
     for request in server.incoming_requests() {

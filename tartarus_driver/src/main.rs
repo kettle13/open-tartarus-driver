@@ -250,61 +250,6 @@ const TEST_KEYMAP: [VIRTUAL_KEY; NUM_KEYS] = [
     VIRTUAL_KEY(0x4A), // key20 -> 'J'
 ];
 
-// TEST/PLACEHOLDER Layer1 (Hypershift) keymap — not a real layout, just enough
-// to prove the layer switch end to end. key01..key20 -> F1..F20 so Layer1 hits
-// are trivially distinguishable from the Default layer during testing.
-const LAYER1_TEST_KEYMAP: [VIRTUAL_KEY; NUM_KEYS] = [
-    VIRTUAL_KEY(0x70), // key01 -> F1
-    VIRTUAL_KEY(0x71), // key02 -> F2
-    VIRTUAL_KEY(0x72), // key03 -> F3
-    VIRTUAL_KEY(0x73), // key04 -> F4
-    VIRTUAL_KEY(0x74), // key05 -> F5
-    VIRTUAL_KEY(0x75), // key06 -> F6
-    VIRTUAL_KEY(0x76), // key07 -> F7
-    VIRTUAL_KEY(0x77), // key08 -> F8
-    VIRTUAL_KEY(0x78), // key09 -> F9
-    VIRTUAL_KEY(0x79), // key10 -> F10
-    VIRTUAL_KEY(0x7A), // key11 -> F11
-    VIRTUAL_KEY(0x7B), // key12 -> F12
-    VIRTUAL_KEY(0x7C), // key13 -> F13
-    VIRTUAL_KEY(0x7D), // key14 -> F14
-    VIRTUAL_KEY(0x7E), // key15 -> F15
-    VIRTUAL_KEY(0x7F), // key16 -> F16
-    VIRTUAL_KEY(0x80), // key17 -> F17
-    VIRTUAL_KEY(0x81), // key18 -> F18
-    VIRTUAL_KEY(0x82), // key19 -> F19
-    VIRTUAL_KEY(0x83), // key20 -> F20
-];
-
-// TEST/PLACEHOLDER Layer2 (Hypershift toggle, 3rd layer) keymap — same
-// throwaway style as TEST_KEYMAP/LAYER1_TEST_KEYMAP, only reachable when
-// config.toml sets [hypershift] switch_style="toggle", layer_count=3. Reuses
-// vkname.rs's 20 named specials (LEFT..INSERT) so it's trivially
-// distinguishable from both other layers during testing without needing any
-// new vkname vocabulary.
-const LAYER2_TEST_KEYMAP: [VIRTUAL_KEY; NUM_KEYS] = [
-    VIRTUAL_KEY(0x25), // key01 -> LEFT
-    VIRTUAL_KEY(0x26), // key02 -> UP
-    VIRTUAL_KEY(0x27), // key03 -> RIGHT
-    VIRTUAL_KEY(0x28), // key04 -> DOWN
-    VIRTUAL_KEY(0x20), // key05 -> SPACE
-    VIRTUAL_KEY(0x0D), // key06 -> ENTER
-    VIRTUAL_KEY(0x09), // key07 -> TAB
-    VIRTUAL_KEY(0x1B), // key08 -> ESCAPE
-    VIRTUAL_KEY(0x08), // key09 -> BACKSPACE
-    VIRTUAL_KEY(0xA0), // key10 -> LSHIFT
-    VIRTUAL_KEY(0xA1), // key11 -> RSHIFT
-    VIRTUAL_KEY(0xA2), // key12 -> LCTRL
-    VIRTUAL_KEY(0xA3), // key13 -> RCTRL
-    VIRTUAL_KEY(0xA4), // key14 -> LALT
-    VIRTUAL_KEY(0xA5), // key15 -> RALT
-    VIRTUAL_KEY(0x24), // key16 -> HOME
-    VIRTUAL_KEY(0x23), // key17 -> END
-    VIRTUAL_KEY(0x21), // key18 -> PAGEUP
-    VIRTUAL_KEY(0x22), // key19 -> PAGEDOWN
-    VIRTUAL_KEY(0x2D), // key20 -> INSERT
-];
-
 // Set by console_ctrl_handler (Ctrl+C, Ctrl+Break, console window closed,
 // logoff, or shutdown) so the main analog-read loop can notice and exit its
 // own way — running the existing "force-release any key still logically
@@ -473,7 +418,7 @@ pub(crate) fn process_key_depths(
         let depth = depths[i];
         let (t_on, t_off) = cfg().actuation.for_key(i);
         if pressed_vk[i].is_none() && depth > t_on {
-            let vk = cfg().analog.layers[layer][i];
+            let vk = cfg().analog.resolve(layer, i);
             pressed_vk[i] = Some(vk);
             press_slot(i, vk);
             println!(

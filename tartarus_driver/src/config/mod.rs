@@ -38,12 +38,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LMENU};
 // compile-time constant.
 
 // Built-in defaults, used whenever config.toml doesn't specify a given
-// entry. These are exactly the placeholder TEST_KEYMAP / LAYER1_TEST_KEYMAP /
+// entry. These are the placeholder TEST_KEYMAP /
 // D-pad-wheel-middle-click test keys the driver shipped with before Phase 4,
 // so a machine with no config.toml behaves identically to before.
 const DEFAULT_ANALOG: [VIRTUAL_KEY; NUM_KEYS] = crate::TEST_KEYMAP;
-const DEFAULT_LAYER1: [VIRTUAL_KEY; NUM_KEYS] = crate::LAYER1_TEST_KEYMAP;
-const DEFAULT_LAYER2: [VIRTUAL_KEY; NUM_KEYS] = crate::LAYER2_TEST_KEYMAP;
+// Fork: Layer1/Layer2 default to TRANSPARENT (= same as the default layer)
+// for every key not set in config.toml, instead of the upstream F1..F20 /
+// placeholder test keymaps.
+const DEFAULT_LAYER1: [VIRTUAL_KEY; NUM_KEYS] = [crate::vkname::VK_TRANSPARENT; NUM_KEYS];
+const DEFAULT_LAYER2: [VIRTUAL_KEY; NUM_KEYS] = [crate::vkname::VK_TRANSPARENT; NUM_KEYS];
 
 // index 0 = Default, 1 = Layer1, 2 = Layer2 (main.rs::MAX_LAYERS). [keys.layer2]
 // is always parsed/stored regardless of [hypershift] mode/switch_style/
@@ -52,6 +55,15 @@ const DEFAULT_LAYER2: [VIRTUAL_KEY; NUM_KEYS] = crate::LAYER2_TEST_KEYMAP;
 // otherwise, same fail-open philosophy as everything else in this module.
 pub struct AnalogKeymap {
     pub layers: [[VIRTUAL_KEY; NUM_KEYS]; MAX_LAYERS],
+}
+
+impl AnalogKeymap {
+    /// The key to send for key index `i` on `layer`, with TRANSPARENT
+    /// resolved to the default layer's entry.
+    pub fn resolve(&self, layer: usize, i: usize) -> VIRTUAL_KEY {
+        let vk = self.layers[layer][i];
+        if vk == crate::vkname::VK_TRANSPARENT { self.layers[0][i] } else { vk }
+    }
 }
 
 // v1.0.5: what the physical "Hyper Response" thumb button does. LayerSwitch
@@ -278,8 +290,10 @@ mod tests {
     fn defaults_match_pre_phase4_placeholder_keymaps() {
         let cfg = DriverConfig::defaults();
         assert_eq!(cfg.analog.layers[0], crate::TEST_KEYMAP);
-        assert_eq!(cfg.analog.layers[1], crate::LAYER1_TEST_KEYMAP);
-        assert_eq!(cfg.analog.layers[2], crate::LAYER2_TEST_KEYMAP);
+        assert_eq!(cfg.analog.layers[1], [crate::vkname::VK_TRANSPARENT; NUM_KEYS]);
+        assert_eq!(cfg.analog.layers[2], [crate::vkname::VK_TRANSPARENT; NUM_KEYS]);
+        assert_eq!(cfg.analog.resolve(1, 0), cfg.analog.layers[0][0]);
+        assert_eq!(cfg.analog.resolve(2, 19), cfg.analog.layers[0][19]);
         assert_eq!(cfg.dpad.left, crate::dpad::DPAD_ARROW_TEST_KEYMAP_LEFT);
     }
 }

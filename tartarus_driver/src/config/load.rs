@@ -99,12 +99,14 @@ struct RawConfig {
 }
 
 fn apply_analog_map(target: &mut [VIRTUAL_KEY; NUM_KEYS], provided: &HashMap<String, String>, section: &str) {
+    let parse: fn(&str) -> Option<VIRTUAL_KEY> =
+        if section == "keys.default" { vk_from_name } else { crate::vkname::layer_vk_from_name };
     for (i, vk_slot) in target.iter_mut().enumerate() {
         let key_name = format!("key{:02}", i + 1);
         let Some(name) = provided.get(&key_name) else {
             continue;
         };
-        match vk_from_name(name) {
+        match parse(name) {
             Some(vk) => *vk_slot = vk,
             None => eprintln!(
                 "WARNING: config.toml [{section}] {key_name} = \"{name}\" is not a recognized \

@@ -138,14 +138,21 @@ impl ConfigPayload {
                 Err(format!("{label}: \"{name}\" は認識できないキー名です"))
             }
         };
+        let check_layer = |label: String, name: &str| -> Result<(), String> {
+            if crate::vkname::layer_vk_from_name(name).is_some() {
+                Ok(())
+            } else {
+                Err(format!("{label}: \"{name}\" は認識できないキー名です"))
+            }
+        };
         for (i, name) in self.keys_default.iter().enumerate() {
             check(format!("keys.default.key{:02}", i + 1), name)?;
         }
         for (i, name) in self.keys_layer1.iter().enumerate() {
-            check(format!("keys.layer1.key{:02}", i + 1), name)?;
+            check_layer(format!("keys.layer1.key{:02}", i + 1), name)?;
         }
         for (i, name) in self.keys_layer2.iter().enumerate() {
-            check(format!("keys.layer2.key{:02}", i + 1), name)?;
+            check_layer(format!("keys.layer2.key{:02}", i + 1), name)?;
         }
         if !matches!(self.hypershift_mode.as_str(), "layer_switch" | "modifier_key" | "disabled") {
             return Err(format!(
@@ -348,9 +355,14 @@ mod tests {
     #[test]
     fn keys_layer2_round_trips_and_is_validated() {
         let cfg = DriverConfig::defaults();
-        assert_eq!(cfg.analog.layers[2], crate::LAYER2_TEST_KEYMAP);
+        assert_eq!(cfg.analog.layers[2], [crate::vkname::VK_TRANSPARENT; NUM_KEYS]);
         let mut payload = ConfigPayload::from_driver_config(&cfg);
         assert_eq!(payload.keys_layer2.len(), NUM_KEYS);
+        assert!(payload.keys_layer2.iter().all(|n| n == "TRANSPARENT"));
+        assert!(payload.validate().is_ok());
+        payload.keys_default[0] = "TRANSPARENT".to_string();
+        assert!(payload.validate().unwrap_err().contains("keys.default.key01"));
+        payload.keys_default[0] = "A".to_string();
 
         payload.keys_layer2[0] = "NOT_A_KEY".to_string();
         let err = payload.validate().unwrap_err();

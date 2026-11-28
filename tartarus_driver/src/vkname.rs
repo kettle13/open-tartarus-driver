@@ -64,6 +64,22 @@ const MOUSE_TABLE: &[(&str, VIRTUAL_KEY)] = &[
     ("MOUSE_RIGHT_REPEAT", crate::mouse::VK_MOUSE_RIGHT_REPEAT),
 ];
 
+// Fork addition: "TRANSPARENT" — only valid in [keys.layer1]/[keys.layer2]:
+// the key does whatever its [keys.default] entry does. Deliberately NOT in
+// vk_from_name (so it can never end up on the default layer, D-pad, etc.);
+// use layer_vk_from_name for layer entries. 0x0E is an unassigned VK code,
+// resolved before anything reaches SendInput (see resolve_layer_vk).
+pub const TRANSPARENT_NAME: &str = "TRANSPARENT";
+pub const VK_TRANSPARENT: VIRTUAL_KEY = VIRTUAL_KEY(0x0E);
+
+/// vk_from_name, plus "TRANSPARENT" (case-insensitive). For layer1/layer2 entries.
+pub fn layer_vk_from_name(name: &str) -> Option<VIRTUAL_KEY> {
+    if name.trim().eq_ignore_ascii_case(TRANSPARENT_NAME) {
+        return Some(VK_TRANSPARENT);
+    }
+    vk_from_name(name)
+}
+
 const NUM_F_KEYS: u16 = 24;
 
 /// Parses a human-readable key name (case-insensitive) into a VIRTUAL_KEY.
@@ -101,6 +117,9 @@ pub fn vk_from_name(name: &str) -> Option<VIRTUAL_KEY> {
 /// (as an unselectable option) instead of silently showing the wrong key.
 pub fn vk_to_name(vk: VIRTUAL_KEY) -> String {
     let code = vk.0;
+    if vk == VK_TRANSPARENT {
+        return TRANSPARENT_NAME.to_string();
+    }
 
     if (VK_F1.0..VK_F1.0 + NUM_F_KEYS).contains(&code) {
         return format!("F{}", code - VK_F1.0 + 1);
@@ -200,6 +219,15 @@ mod tests {
             assert!(media.contains(&name.to_string()));
             assert!(!basic.contains(&name.to_string()));
         }
+    }
+
+    #[test]
+    fn transparent_only_accepted_for_layers() {
+        assert_eq!(vk_from_name("TRANSPARENT"), None);
+        assert_eq!(layer_vk_from_name("transparent"), Some(VK_TRANSPARENT));
+        assert_eq!(layer_vk_from_name("A"), vk_from_name("A"));
+        assert_eq!(vk_to_name(VK_TRANSPARENT), "TRANSPARENT");
+        assert!(!all_key_names().iter().any(|n| n == "TRANSPARENT"));
     }
 
     #[test]

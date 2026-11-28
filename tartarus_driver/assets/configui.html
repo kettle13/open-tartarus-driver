@@ -389,6 +389,8 @@ const I18N = {
     catBasic: "Basic",
     catMedia: "Media Control",
     catMouse: "Mouse",
+    catTransparent: "Transparent",
+    transparentValue: "(= Default)",
     panelMouse: "Mouse Click",
     labelMouseRepeatRate: "Auto-repeat rate (clicks/sec, 1-50)",
     hintMouseHtml: 'Pick the <b>Mouse</b> category in a key picker to assign a mouse button. <code>MOUSE_LEFT</code> / <code>MOUSE_RIGHT</code> hold the button for as long as the key is held. <code>MOUSE_LEFT_REPEAT</code> / <code>MOUSE_RIGHT_REPEAT</code> click repeatedly at the rate above while an analog key is held (on the D-pad / wheel / middle-click they act like the plain versions). Sent via <code>SendInput</code>, the same as keys — no extra driver needed.',
@@ -476,6 +478,8 @@ const I18N = {
     catBasic: "基本",
     catMedia: "メディア操作",
     catMouse: "マウス",
+    catTransparent: "透過",
+    transparentValue: "（通常と同じ）",
     panelMouse: "マウスクリック",
     labelMouseRepeatRate: "連打速度 (回/秒、1〜50)",
     hintMouseHtml: 'キー選択で「<b>マウス</b>」カテゴリを選ぶとマウスボタンを割り当てられる。<code>MOUSE_LEFT</code> / <code>MOUSE_RIGHT</code> はキーを押している間ボタンを押しっぱなしにする。<code>MOUSE_LEFT_REPEAT</code> / <code>MOUSE_RIGHT_REPEAT</code> はアナログキーを押している間、上の速度で連打する(十字キー/ホイール/中クリックに割り当てた場合は連打せず、押しっぱなし版と同じ動作)。キーと同じ <code>SendInput</code> で送るため、追加のドライバは不要。',
@@ -652,6 +656,7 @@ async function setLanguage(lang) {
 // unrecognized value, same defensive-fallback spirit as the "unknown key"
 // option below.
 function categoryOf(value) {
+  if (value === 'TRANSPARENT') return 'transparent';
   if (KEY_CATEGORIES.media.includes(value)) return 'media';
   if ((KEY_CATEGORIES.mouse || []).includes(value)) return 'mouse';
   return 'basic';
@@ -665,11 +670,15 @@ function categoryOf(value) {
 // first entry — same behavior makeSelect had before the category split.
 function fillKeyValueOptions(valSelect, category, currentValue) {
   valSelect.replaceChildren();
-  const list = KEY_CATEGORIES[category] || [];
+  const list = category === 'transparent' ? ['TRANSPARENT'] : (KEY_CATEGORIES[category] || []);
   for (const name of list) {
     const opt = document.createElement('option');
     opt.value = name;
     opt.textContent = name;
+    if (name === 'TRANSPARENT') {
+      opt.dataset.i18n = 'transparentValue';
+      opt.textContent = I18N[currentLang].transparentValue;
+    }
     if (name === currentValue) opt.selected = true;
     valSelect.appendChild(opt);
   }
@@ -688,7 +697,9 @@ function fillKeyValueOptions(valSelect, category, currentValue) {
 // repopulates the value select from scratch (defaulting to that category's
 // first entry, since the previous value generally won't exist in the new
 // category's list).
-function makeKeyPicker(idPrefix, currentValue) {
+// allowTransparent (fork): adds the "Transparent" category, which only Layer1/
+// Layer2 pickers get — the key then does whatever the Default layer does.
+function makeKeyPicker(idPrefix, currentValue, allowTransparent = false) {
   const wrap = document.createElement('span');
   wrap.className = 'key-picker';
 
@@ -708,6 +719,13 @@ function makeKeyPicker(idPrefix, currentValue) {
   catMouse.dataset.i18n = 'catMouse';
   catMouse.textContent = I18N[currentLang].catMouse;
   catSelect.append(catBasic, catMedia, catMouse);
+  if (allowTransparent) {
+    const catTransparent = document.createElement('option');
+    catTransparent.value = 'transparent';
+    catTransparent.dataset.i18n = 'catTransparent';
+    catTransparent.textContent = I18N[currentLang].catTransparent;
+    catSelect.append(catTransparent);
+  }
   catSelect.value = categoryOf(currentValue);
 
   const valSelect = document.createElement('select');
@@ -759,8 +777,8 @@ async function init() {
     const tdLayer2 = document.createElement('td');
     tdLayer2.dataset.layer = '2';
     tdDefault.appendChild(makeKeyPicker('analog-default-' + i, config.keys_default[i]));
-    tdLayer1.appendChild(makeKeyPicker('analog-layer1-' + i, config.keys_layer1[i]));
-    tdLayer2.appendChild(makeKeyPicker('analog-layer2-' + i, config.keys_layer2[i]));
+    tdLayer1.appendChild(makeKeyPicker('analog-layer1-' + i, config.keys_layer1[i], true));
+    tdLayer2.appendChild(makeKeyPicker('analog-layer2-' + i, config.keys_layer2[i], true));
     tr.append(tdLabel, tdDefault, tdLayer1, tdLayer2);
     rows.push(tr);
   }

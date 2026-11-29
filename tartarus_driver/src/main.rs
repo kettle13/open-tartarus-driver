@@ -281,6 +281,14 @@ const TEST_KEYMAP: [VIRTUAL_KEY; NUM_KEYS] = [
 // console handler to actually exit.
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+// Fork: set by tray.rs on session unlock / resume from sleep; the main loop
+// then re-sends the mode-3 unlock (the device may have been power-cycled
+// back into normal keyboard mode without re-enumerating).
+static REINIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+pub fn request_reinit() {
+    REINIT_REQUESTED.store(true, Ordering::SeqCst);
+}
+
 unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> BOOL {
     SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
     BOOL(1) // handled: don't run Windows' default action (immediate termination)
@@ -729,6 +737,7 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
     // Fork: USB reconnect recovery state (see the end of the loop below).
     let mut lost_since: Option<Instant> = None;
     let mut last_reconnect_try = Instant::now();
+    let mut reinit_at: Vec<Instant> = Vec::new();
 
     if run_forever {
         println!(
@@ -878,6 +887,14 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
             ctrl = None;
             lost_since = Some(Instant::now());
             last_reconnect_try = Instant::now();
+        }
+        if REINIT_REQUESTED.swap(false, Ordering::SeqCst) {
+            let now = Instant::now();
+            reinit_at = vec![now + Duration::from_secs(1), now + Duration::from_secs(5)];
+        }
+        if lost_since.is_none() && reinit_at.first().is_some_and(|t| Instant::now() >= *t) {
+            reinit_at.remove(0);
+            init_control_device(&ctrl);
         }
         if let Some(since) = lost_since
             && last_reconnect_try.elapsed() >= Duration::from_secs(2)

@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage, RegisterClassExW, SetForegroundWindow,
     SetTimer, TrackPopupMenu, TranslateMessage, HICON, HMENU, IDI_APPLICATION, MF_CHECKED, MF_DISABLED, MF_GRAYED,
     MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
+    WM_DESTROY, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, PBT_APMRESUMEAUTOMATIC, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 1;
@@ -100,6 +100,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 show_context_menu(hwnd);
             }
             LRESULT(0)
+        }
+        // Fork: after an unlock or resume the Tartarus may have been
+        // power-cycled without re-enumerating (so no read error is seen) and
+        // be back in normal keyboard mode — ask the main loop to re-send the
+        // mode-3 unlock.
+        WM_WTSSESSION_CHANGE if wparam.0 as u32 == WTS_SESSION_UNLOCK => {
+            println!("[tray] Session unlocked — re-enabling analog mode.");
+            crate::request_reinit();
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+            println!("[tray] Resumed from sleep — re-enabling analog mode.");
+            crate::request_reinit();
+            LRESULT(1)
         }
         WM_TIMER => {
             refresh_tooltip(hwnd);
@@ -301,6 +315,12 @@ pub fn spawn_tray_icon_thread() {
             println!("[tray] Tray icon added. Right-click for Current / Switch / Config / Exit.");
         }
         let _ = SetTimer(hwnd, TOOLTIP_TIMER_ID, 1000, None);
+        if let Err(e) = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(
+            hwnd,
+            windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
+        ) {
+            eprintln!("[tray] WARNING: session-unlock notification unavailable: {e}");
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

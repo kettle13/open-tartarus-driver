@@ -520,6 +520,43 @@ fn open_analog_devices(api: &HidApi) -> Vec<(i32, hidapi::HidDevice)> {
     devices
 }
 
+// Sends the device-mode-3 unlock (+ configured lighting / indicator-off) on
+// Interface 2. Used at startup and again after a USB reconnect, since the
+// device always comes back in normal (mode 0) keyboard mode.
+fn init_control_device(ctrl: &Option<hidapi::HidDevice>) {
+    match ctrl {
+        Some(ctrl) => {
+            let cmd = build_razer_cmd(0x01, 0x00, 0x04, &[0x03, 0x00]);
+            match ctrl.send_feature_report(&cmd) {
+                Ok(()) => println!("Sent device-mode-3 unlock command to Interface 2."),
+                Err(e) => eprintln!("WARNING: failed to send unlock command: {e} (analog data may not flow)"),
+            }
+            if let Some(lighting_cfg) = &cfg().lighting {
+                lighting::apply(ctrl, lighting_cfg);
+            }
+            if let Some(indicator) = &cfg().layer_indicator {
+                // Start in the "off" (Default layer) state; the loop below
+                // sends the "on" state the moment Hypershift is first held.
+                lighting::set_layer_indicator(ctrl, &indicator.color, false);
+            }
+        }
+        None => eprintln!("WARNING: Interface 2 (Razer Control Device) not found; analog data may not flow."),
+    }
+}
+
+// Non-fatal variant of open_analog_devices for reconnect attempts: returns
+// an empty Vec (instead of exiting) while the device is still absent.
+fn try_open_analog_devices(api: &HidApi) -> Vec<(i32, hidapi::HidDevice)> {
+    analog_device_infos(api)
+        .iter()
+        .filter_map(|info| {
+            let device = info.open_device(api).ok()?;
+            device.set_blocking_mode(false).ok()?;
+            Some((info.interface_number(), device))
+        })
+        .collect()
+}
+
 fn open_razer_control_device(api: &HidApi) -> Option<hidapi::HidDevice> {
     let info = api
         .device_list()
@@ -685,25 +722,13 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
     // Kept open (not just a local inside this block) for the lifetime of the
     // function: the layer-indicator LED (below) needs to send a command on
     // every Hypershift press/release, using this same Interface 2 handle.
-    let ctrl = open_razer_control_device(&api);
-    match &ctrl {
-        Some(ctrl) => {
-            let cmd = build_razer_cmd(0x01, 0x00, 0x04, &[0x03, 0x00]);
-            match ctrl.send_feature_report(&cmd) {
-                Ok(()) => println!("Sent device-mode-3 unlock command to Interface 2."),
-                Err(e) => eprintln!("WARNING: failed to send unlock command: {e} (analog data may not flow)"),
-            }
-            if let Some(lighting_cfg) = &cfg().lighting {
-                lighting::apply(ctrl, lighting_cfg);
-            }
-            if let Some(indicator) = &cfg().layer_indicator {
-                // Start in the "off" (Default layer) state; the loop below
-                // sends the "on" state the moment Hypershift is first held.
-                lighting::set_layer_indicator(ctrl, &indicator.color, false);
-            }
-        }
-        None => eprintln!("WARNING: Interface 2 (Razer Control Device) not found; analog data may not flow."),
-    }
+    let mut ctrl = open_razer_control_device(&api);
+    init_control_device(&ctrl);
+    let mut api = api;
+    let mut devices = devices;
+    // Fork: USB reconnect recovery state (see the end of the loop below).
+    let mut lost_since: Option<Instant> = None;
+    let mut last_reconnect_try = Instant::now();
 
     if run_forever {
         println!(
@@ -821,13 +846,56 @@ fn run_driver(run_forever: bool, duration_secs: u64) {
         }
         layer_prev = layer;
 
+        let mut read_failed = false;
         for (_interface, device) in &devices {
-            if let Ok(len) = device.read(&mut buf) {
-                if len < 1 + NUM_KEYS || buf[0] != ANALOG_REPORT_ID {
-                    continue;
+            match device.read(&mut buf) {
+                Ok(len) => {
+                    if len < 1 + NUM_KEYS || buf[0] != ANALOG_REPORT_ID {
+                        continue;
+                    }
+                    let depths: [u8; NUM_KEYS] = buf[1..1 + NUM_KEYS].try_into().unwrap();
+                    process_key_depths(&depths, layer, &mut pressed_vk, start);
                 }
-                let depths: [u8; NUM_KEYS] = buf[1..1 + NUM_KEYS].try_into().unwrap();
-                process_key_depths(&depths, layer, &mut pressed_vk, start);
+                Err(_) => read_failed = true,
+            }
+        }
+
+        // Fork: USB reconnect recovery. When the Tartarus drops off the bus
+        // (cable, hub, firmware reset), every read on the old handles fails
+        // and the device comes back in normal (mode 0) keyboard mode, so
+        // without this the driver silently stops seeing keys until it is
+        // restarted. Release everything held, then retry opening every 2 s
+        // and re-send the mode-3 unlock once the device is back.
+        if read_failed && lost_since.is_none() {
+            eprintln!("[usb] Tartarus Pro read failed (disconnected?) — releasing held keys, waiting for it to come back.");
+            for (i, slot) in pressed_vk.iter_mut().enumerate() {
+                if let Some(vk) = slot.take() {
+                    release_slot(i, vk);
+                }
+            }
+            mouse::repeat_stop_all();
+            devices.clear();
+            ctrl = None;
+            lost_since = Some(Instant::now());
+            last_reconnect_try = Instant::now();
+        }
+        if let Some(since) = lost_since
+            && last_reconnect_try.elapsed() >= Duration::from_secs(2)
+        {
+            last_reconnect_try = Instant::now();
+            if api.refresh_devices().is_ok() {
+                let reopened = try_open_analog_devices(&api);
+                if !reopened.is_empty() {
+                    devices = reopened;
+                    ctrl = open_razer_control_device(&api);
+                    init_control_device(&ctrl);
+                    lost_since = None;
+                    println!(
+                        "[usb] Tartarus Pro reconnected after {:.1}s — reopened {} interface(s), analog mode re-enabled.",
+                        since.elapsed().as_secs_f64(),
+                        devices.len()
+                    );
+                }
             }
         }
         // Fork addition: advance any running auto-repeat clicks. Done every
